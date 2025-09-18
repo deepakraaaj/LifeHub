@@ -1,7 +1,6 @@
 "use client"
 
 import type React from "react"
-
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -9,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Sparkles, Mail, Lock, User, Eye, EyeOff, Loader2 } from "lucide-react"
+import { Bug, Mail, Lock, User, Eye, EyeOff, Loader2 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { createClient } from "@supabase/supabase-js"
 
@@ -194,7 +193,7 @@ export default function AuthPage() {
         {/* Header */}
         <div className="text-center mb-8">
           <div className="w-16 h-16 bg-gradient-to-r from-purple-500 to-pink-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
-            <Sparkles className="w-8 h-8 text-white" />
+            <Bug className="w-8 h-8 text-white" />
           </div>
           <h1 className="text-3xl font-bold text-white mb-2">Welcome to LifeHub</h1>
           <p className="text-gray-400">Your personal life management platform</p>
@@ -295,7 +294,7 @@ export default function AuthPage() {
                   onClick={handleDemoLogin}
                   className="w-full border-white/20 text-white hover:bg-white/10 bg-transparent"
                 >
-                  <Sparkles className="w-4 h-4 mr-2" />
+                  <Bug className="w-4 h-4 mr-2" />
                   Try Demo Account
                 </Button>
               </TabsContent>

@@ -20,8 +20,8 @@ interface TravelEntry {
   start_date: string
   end_date: string
   transportation: "plane" | "car" | "ship" | "train" | "bicycle" | ""
-  latitude: number
-  longitude: number
+  latitude: number | null
+  longitude: number | null
   photos: string[]
   videos: string[]
   accommodation: string
@@ -39,8 +39,8 @@ interface TravelMapProps {
 }
 
 // Helper function to validate coordinates
-const isValidCoordinate = (lat: number | undefined, lng: number | undefined): boolean => {
-  if (lat === undefined || lng === undefined) return false
+const isValidCoordinate = (lat: number | null | undefined, lng: number | null | undefined): boolean => {
+  if (lat === undefined || lat === null || lng === undefined || lng === null) return false
   if (isNaN(lat) || isNaN(lng)) return false
   if (lat < -90 || lat > 90) return false
   if (lng < -180 || lng > 180) return false

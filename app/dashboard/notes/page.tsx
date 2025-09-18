@@ -35,6 +35,7 @@ import { createClient } from "@supabase/supabase-js"
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""
 
+// only create client if the URL is real (not the placeholder)
 const supabase =
   SUPABASE_URL && !/your-project\.supabase\.co/i.test(SUPABASE_URL) ? createClient(SUPABASE_URL, SUPABASE_KEY) : null
 
@@ -162,6 +163,7 @@ export default function NotesPage() {
             .select("*")
             .eq("user_id", userId)
             .order("updated_at", { ascending: false })
+
           if (error) throw error
           if (data) {
             const dbNotes: Note[] = data.map((row: any) => ({
@@ -241,7 +243,7 @@ export default function NotesPage() {
 
     if (editingNote) {
       // Update existing
-      const updated: Note = {
+      let updated: Note = {
         ...editingNote,
         title: formData.title,
         content: formData.content,
@@ -264,8 +266,25 @@ export default function NotesPage() {
               is_favorite: updated.is_favorite,
               updated_at: nowIso,
             }
-            const { error } = await supabase.from("notes").update(dbUpdate).eq("id", editingNote.id)
+            const { data, error } = await supabase
+              .from("notes")
+              .update(dbUpdate)
+              .eq("id", editingNote.id)
+              .eq("user_id", user.id)
+              .select()
+              .single()
             if (error) throw error
+            if (data) {
+              // reflect authoritative DB timestamps/fields
+              updated = {
+                ...updated,
+                id: data.id,
+                user_id: data.user_id,
+                is_favorite: !!data.is_favorite,
+                created_at: data.created_at ?? updated.created_at,
+                updated_at: data.updated_at ?? nowIso,
+              }
+            }
           } catch (err) {
             console.warn("Supabase updateNote failed, using local fallback", err)
           }
@@ -299,16 +318,16 @@ export default function NotesPage() {
         if (supabase) {
           try {
             const payload = makeDbPayload(user.id, { created_at: nowIso, updated_at: nowIso })
-            const { data, error } = await supabase.from("notes").insert([payload]).select()
+            const { data, error } = await supabase.from("notes").insert([payload]).select().single()
             if (error) throw error
-            if (data && data[0]) {
+            if (data) {
               newNote = {
                 ...newNote,
-                id: data[0].id,
-                user_id: data[0].user_id,
-                is_favorite: !!data[0].is_favorite,
-                created_at: data[0].created_at ?? nowIso,
-                updated_at: data[0].updated_at ?? nowIso,
+                id: data.id,
+                user_id: data.user_id,
+                is_favorite: !!data.is_favorite,
+                created_at: data.created_at ?? nowIso,
+                updated_at: data.updated_at ?? nowIso,
               }
             }
           } catch (err) {
@@ -329,7 +348,7 @@ export default function NotesPage() {
     try {
       if (supabase) {
         try {
-          const { error } = await supabase.from("notes").delete().eq("id", noteId)
+          const { error } = await supabase.from("notes").delete().eq("id", noteId).eq("user_id", user.id)
           if (error) throw error
         } catch (err) {
           console.warn("Supabase deleteNote failed, using local fallback", err)
@@ -349,16 +368,22 @@ export default function NotesPage() {
   const toggleFavorite = async (noteId: string) => {
     const note = notes.find((n) => n.id === noteId)
     if (!note) return
-    const updated: Note = { ...note, is_favorite: !note.is_favorite, updated_at: new Date().toISOString() }
+    let updated: Note = { ...note, is_favorite: !note.is_favorite, updated_at: new Date().toISOString() }
 
     try {
       if (supabase) {
         try {
-          const { error } = await supabase
+          const { data, error } = await supabase
             .from("notes")
             .update({ is_favorite: updated.is_favorite, updated_at: updated.updated_at })
             .eq("id", noteId)
+            .eq("user_id", user.id)
+            .select()
+            .single()
           if (error) throw error
+          if (data) {
+            updated = { ...updated, updated_at: data.updated_at ?? updated.updated_at }
+          }
         } catch (err) {
           console.warn("Supabase toggleFavorite failed, using local fallback", err)
         }
@@ -430,8 +455,9 @@ export default function NotesPage() {
 
   const totalNotes = notes.length
   const favoritesCount = notes.filter((n) => n.is_favorite).length
-  const todayIso = new Date().toISOString().split("T")[0]
-  const updatedToday = notes.filter((n) => (n.updated_at || "").slice(0, 10) === todayIso).length
+  const today = new Date()
+  const todayKey = today.toDateString()
+  const updatedToday = notes.filter((n) => new Date(n.updated_at).toDateString() === todayKey).length
   const categoryCount = usedCategories.length
 
   if (isLoading) {
@@ -474,8 +500,8 @@ export default function NotesPage() {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        {/* Statistics (mirrors TasksPage layout) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        {/* Statistics (mirrors Tasks design, now more responsive) */}
+        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-8">
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardContent className="p-4 text-center">
               <FileText className="w-8 h-8 text-blue-400 mx-auto mb-2" />
@@ -506,12 +532,12 @@ export default function NotesPage() {
           </Card>
         </div>
 
-        {/* Filters & Add Button (like TasksPage) */}
+        {/* Filters & Add Button */}
         <Card className="mb-6 bg-white/5 backdrop-blur-md border border-white/10">
           <CardContent className="p-4">
             <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
-              <div className="flex flex-wrap gap-2 items-center w-full">
-                <div className="relative flex-1 min-w-[220px]">
+              <div className="flex flex-wrap gap-2 items-center w-full max-sm:flex-col">
+                <div className="relative flex-1 min-w-[220px] w-full">
                   <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     placeholder="Search notes..."
@@ -556,8 +582,8 @@ export default function NotesPage() {
                   </SelectContent>
                 </Select>
 
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="ml-auto">
-                  <TabsList className="bg-white/5 border border-white/10">
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="ml-auto max-sm:w-full">
+                  <TabsList className="bg-white/5 border border-white/10 max-sm:grid max-sm:grid-cols-4 max-sm:w-full">
                     <TabsTrigger value="all" className="text-white data-[state=active]:bg-white/20">All</TabsTrigger>
                     <TabsTrigger value="pinned" className="text-white data-[state=active]:bg-white/20">Pinned</TabsTrigger>
                     <TabsTrigger value="favorites" className="text-white data-[state=active]:bg-white/20">Favorites</TabsTrigger>
@@ -568,7 +594,7 @@ export default function NotesPage() {
 
               <Button
                 onClick={() => setShowAddForm(true)}
-                className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+                className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 w-full sm:w-auto"
               >
                 <Plus className="w-4 h-4 mr-2" /> Add Note
               </Button>
@@ -576,7 +602,7 @@ export default function NotesPage() {
           </CardContent>
         </Card>
 
-        {/* Add/Edit Note Form — inline Card (like TasksPage) */}
+        {/* Add/Edit Note Form — inline Card */}
         {showAddForm && (
           <Card className="mb-8 bg-white/5 backdrop-blur-md border border-white/10">
             <CardHeader>
@@ -588,7 +614,7 @@ export default function NotesPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label className="text-white">Title *</Label>
                   <Input
@@ -625,7 +651,7 @@ export default function NotesPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label className="text-white">Priority (local)</Label>
                   <Select value={formData.priority} onValueChange={(v: any) => updateFormData("priority", v)}>
@@ -697,7 +723,7 @@ export default function NotesPage() {
                 </div>
               </div>
 
-              <div className="flex space-x-4">
+              <div className="flex gap-4 max-sm:flex-col">
                 <Button
                   onClick={saveNote}
                   disabled={!formData.title.trim() || !formData.content.trim()}
@@ -734,7 +760,7 @@ export default function NotesPage() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredNotes.map((note) => (
                 <Card
                   key={note.id}
@@ -750,7 +776,9 @@ export default function NotesPage() {
                           {note.is_favorite && <Star className="w-4 h-4 text-yellow-400 fill-current" />}
                         </div>
                         <div className="flex items-center space-x-2 mb-3">
-                          <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">{note.category || "General"}</Badge>
+                          {note.category && (
+                            <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">{note.category}</Badge>
+                          )}
                           <Badge className="bg-gray-500/20 text-gray-300 border-gray-500/30">{note.priority}</Badge>
                         </div>
                         <p className="text-gray-300 text-sm mb-4 line-clamp-3">{note.content}</p>

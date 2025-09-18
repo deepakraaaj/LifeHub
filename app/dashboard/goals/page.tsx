@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -58,8 +58,8 @@ interface Goal {
   current: number // mirrors DB.progress
   unit: string // local-only
   deadline: string // mirrors DB.target_date (YYYY-MM-DD)
-  status: "active" | "completed" | "paused" // "active" maps to DB "in_progress"
-  priority: "low" | "medium" | "high" // local-only
+  status: "active" | "completed" | "paused" | "not_started" // allow not_started for mapping
+  priority: string // allow any string for flexibility
   created_at: string
   notes?: string
 }
@@ -72,7 +72,11 @@ const toNull = (v: string | number | null | undefined) => (v === "" || v === und
 const mapUiStatusToDb = (s: Goal["status"]): DbGoalPayload["status"] =>
   s === "active" ? "in_progress" : s // "completed" & "paused" pass through
 
-const mapDbStatusToUi = (s: DbGoalPayload["status"]): Goal["status"] => (s === "in_progress" ? "active" : s)
+const mapDbStatusToUi = (s: DbGoalPayload["status"]): Goal["status"] => {
+  if (s === "in_progress") return "active"
+  if (s === "not_started") return "not_started"
+  return s as Goal["status"]
+}
 
 const categories = [
   "Health & Fitness",
@@ -416,74 +420,67 @@ export default function GoalsPage() {
     )
   }
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-      {/* Header */}
-      <header className="border-b border-white/10 bg-white/5 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <Link href="/dashboard">
-                <Button variant="ghost" size="icon" className="text-white hover:bg-white/10">
-                  <ArrowLeft className="w-5 h-5" />
-                </Button>
-              </Link>
-              <div>
-                <h1 className="text-xl sm:text-2xl font-bold text-white">Life Goals</h1>
-                <p className="text-gray-400 text-sm">Set and achieve your dreams</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-2">
-              <Badge className="bg-green-500/20 text-green-400 border-green-500/30">
-                <Award className="w-4 h-4 mr-1" />
-                {goals.filter((g) => g.status === "completed").length} completed
-              </Badge>
-              <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">
-                <Target className="w-4 h-4 mr-1" />
-                {goals.filter((g) => g.status === "active").length} active
-              </Badge>
+return (
+  <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
+    {/* Header */}
+    <header className="border-b border-white/10 bg-white/5 backdrop-blur-md sticky top-0 z-50">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-4">
+            <Link href="/dashboard">
+              <Button variant="ghost" size="icon" className="text-white hover:bg-white/10">
+                <ArrowLeft className="w-5 h-5" />
+              </Button>
+            </Link>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-white">Life Goals</h1>
+              <p className="text-gray-400 text-sm">Set and achieve your dreams</p>
             </div>
           </div>
+          <div className="flex items-center space-x-2">
+            <Badge className="bg-green-500/20 text-green-400 border-green-500/30">
+              <Award className="w-4 h-4 mr-1" />
+              {goals.filter((g) => g.status === "completed").length} completed
+            </Badge>
+            <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">
+              <Target className="w-4 h-4 mr-1" />
+              {goals.filter((g) => g.status === "active").length} active
+            </Badge>
+          </div>
         </div>
-      </header>
+      </div>
+    </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-        {/* Filters and Add Button */}
-        <div className="flex flex-col sm:flex-row gap-4 mb-6">
-          <div className="flex-1 flex gap-4">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+      {/* Filters & Add Button */}
+      <Card className="mb-6 bg-white/5 backdrop-blur-md border border-white/10">
+        <CardContent className="p-4 flex flex-col lg:flex-row gap-4 justify-between">
+          <div className="flex flex-wrap gap-4 flex-1">
             <Select value={filterCategory} onValueChange={setFilterCategory}>
-              <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                <SelectValue placeholder="Filter by category" />
+              <SelectTrigger className="w-40 bg-white/5 border-white/20 text-white">
+                <SelectValue placeholder="Category" />
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-white/20">
                 <SelectItem value="all" className="text-white hover:bg-white/10">
                   All Categories
                 </SelectItem>
-                {usedCategories.map((category) => (
-                  <SelectItem key={category} value={category} className="text-white hover:bg-white/10">
-                    {category}
+                {usedCategories.map((c) => (
+                  <SelectItem key={c} value={c} className="text-white hover:bg-white/10">
+                    {c}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
 
             <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                <SelectValue placeholder="Filter by status" />
+              <SelectTrigger className="w-40 bg-white/5 border-white/20 text-white">
+                <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-white/20">
-                <SelectItem value="all" className="text-white hover:bg-white/10">
-                  All Status
-                </SelectItem>
-                <SelectItem value="active" className="text-white hover:bg-white/10">
-                  Active
-                </SelectItem>
-                <SelectItem value="completed" className="text-white hover:bg-white/10">
-                  Completed
-                </SelectItem>
-                <SelectItem value="paused" className="text-white hover:bg-white/10">
-                  Paused
-                </SelectItem>
+                <SelectItem value="all" className="text-white hover:bg-white/10">All</SelectItem>
+                <SelectItem value="active" className="text-white hover:bg-white/10">Active</SelectItem>
+                <SelectItem value="completed" className="text-white hover:bg-white/10">Completed</SelectItem>
+                <SelectItem value="paused" className="text-white hover:bg-white/10">Paused</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -492,191 +489,197 @@ export default function GoalsPage() {
             onClick={() => setShowAddForm(true)}
             className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
           >
-            <Plus className="w-4 h-4 mr-2" />
-            Add Goal
+            <Plus className="w-4 h-4 mr-2" /> Add Goal
           </Button>
-        </div>
+        </CardContent>
+      </Card>
 
-        {/* Add/Edit Goal Form */}
-        <Dialog open={showAddForm} onOpenChange={setShowAddForm}>
-          <DialogContent className="bg-slate-900 border-white/20 text-white max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>{editingGoal ? "Edit Goal" : "Add New Goal"}</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Goal Title *</Label>
-                  <Input
-                    placeholder="e.g., Learn Tamil Literature"
-                    value={formData.title}
-                    onChange={(e) => updateFormData("title", e.target.value)}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Category</Label>
-                  <Select value={formData.category} onValueChange={(value) => updateFormData("category", value)}>
-                    <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                      <SelectValue placeholder="Select category" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-slate-800 border-white/20">
-                      {categories.map((category) => (
-                        <SelectItem key={category} value={category} className="text-white hover:bg-white/10">
-                          {category}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
+      {/* Add/Edit Goal Form */}
+      {showAddForm && (
+        <Card className="mb-8 bg-white/5 backdrop-blur-md border border-white/10">
+          <CardHeader>
+            <CardTitle className="text-white flex items-center justify-between">
+              <span>{editingGoal ? "Edit Goal" : "Add New Goal"}</span>
+              <Button variant="ghost" size="icon" onClick={resetForm} className="text-white hover:bg-white/10">
+                ✕
+              </Button>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {/* Title + Category */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label className="text-white">Description</Label>
-                <Textarea
-                  placeholder="Describe your goal in detail..."
-                  value={formData.description}
-                  onChange={(e) => updateFormData("description", e.target.value)}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Target *</Label>
-                  <Input
-                    type="number"
-                    placeholder="e.g., 10"
-                    value={formData.target}
-                    onChange={(e) => updateFormData("target", e.target.value)}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Unit</Label>
-                  <Input
-                    placeholder="e.g., books, kg, hours"
-                    value={formData.unit}
-                    onChange={(e) => updateFormData("unit", e.target.value)}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Priority</Label>
-                  <Select value={formData.priority} onValueChange={(value: any) => updateFormData("priority", value)}>
-                    <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-slate-800 border-white/20">
-                      <SelectItem value="low" className="text-white hover:bg-white/10">
-                        Low
-                      </SelectItem>
-                      <SelectItem value="medium" className="text-white hover:bg-white/10">
-                        Medium
-                      </SelectItem>
-                      <SelectItem value="high" className="text-white hover:bg-white/10">
-                        High
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-white">Deadline</Label>
+                <Label className="text-white">Goal Title *</Label>
                 <Input
-                  type="date"
-                  value={formData.deadline}
-                  onChange={(e) => updateFormData("deadline", e.target.value)}
-                  className="bg-white/5 border-white/20 text-white"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-white">Notes</Label>
-                <Textarea
-                  placeholder="Additional notes or motivation..."
-                  value={formData.notes}
-                  onChange={(e) => updateFormData("notes", e.target.value)}
+                  placeholder="e.g., Learn Tamil Literature"
+                  value={formData.title}
+                  onChange={(e) => updateFormData("title", e.target.value)}
                   className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                 />
               </div>
-
-              <div className="flex space-x-4">
-                <Button
-                  onClick={editingGoal ? updateGoal : addGoal}
-                  disabled={!formData.title.trim() || !formData.target}
-                  className="flex-1 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
-                >
-                  <Target className="w-4 h-4 mr-2" />
-                  {editingGoal ? "Update Goal" : "Create Goal"}
-                </Button>
-                <Button onClick={resetForm} variant="outline" className="border-white/20 text-white hover:bg-white/10">
-                  Cancel
-                </Button>
+              <div className="space-y-2">
+                <Label className="text-white">Category</Label>
+                <Select value={formData.category} onValueChange={(v) => updateFormData("category", v)}>
+                  <SelectTrigger className="bg-white/5 border-white/20 text-white">
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-800 border-white/20">
+                    {categories.map((c) => (
+                      <SelectItem key={c} value={c} className="text-white hover:bg-white/10">
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
-          </DialogContent>
-        </Dialog>
 
-        {/* Goals List */}
-        <div className="space-y-6">
-          {filteredGoals.length === 0 ? (
-            <Card className="bg-white/5 backdrop-blur-md border border-white/10">
-              <CardContent className="p-12 text-center">
-                <Target className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-white mb-2">No goals found</h3>
-                <p className="text-gray-400 mb-4">
-                  {filterCategory !== "all" || filterStatus !== "all"
-                    ? "Try adjusting your filters or create a new goal."
-                    : "Start your journey by setting your first goal."}
-                </p>
-                <Button
-                  onClick={() => setShowAddForm(true)}
-                  className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
-                >
-                  <Plus className="w-4 h-4 mr-2" />
-                  Create Your First Goal
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            filteredGoals.map((goal) => (
-              <Card key={goal.id} className="bg-white/5 backdrop-blur-md border border-white/10">
-                <CardContent className="p-6">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex-1">
-                      <div className="flex items-center space-x-3 mb-2">
-                        <h3 className="text-lg font-semibold text-white">{goal.title}</h3>
+            {/* Description */}
+            <div className="space-y-2">
+              <Label className="text-white">Description</Label>
+              <Textarea
+                placeholder="Describe your goal in detail..."
+                value={formData.description}
+                onChange={(e) => updateFormData("description", e.target.value)}
+                className="min-h-32 bg-white/5 border-white/20 text-white placeholder:text-gray-400 resize-none"
+              />
+            </div>
+
+            {/* Target + Unit + Priority */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="space-y-2">
+                <Label className="text-white">Target *</Label>
+                <Input
+                  type="number"
+                  placeholder="e.g., 10"
+                  value={formData.target}
+                  onChange={(e) => updateFormData("target", e.target.value)}
+                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label className="text-white">Unit</Label>
+                <Input
+                  placeholder="e.g., books, kg, hours"
+                  value={formData.unit}
+                  onChange={(e) => updateFormData("unit", e.target.value)}
+                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label className="text-white">Priority</Label>
+                <Select value={formData.priority} onValueChange={(v: any) => updateFormData("priority", v)}>
+                  <SelectTrigger className="bg-white/5 border-white/20 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-800 border-white/20">
+                    <SelectItem value="low" className="text-white hover:bg-white/10">Low</SelectItem>
+                    <SelectItem value="medium" className="text-white hover:bg-white/10">Medium</SelectItem>
+                    <SelectItem value="high" className="text-white hover:bg-white/10">High</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Deadline */}
+            <div className="space-y-2">
+              <Label className="text-white">Deadline</Label>
+              <Input
+                type="date"
+                value={formData.deadline}
+                onChange={(e) => updateFormData("deadline", e.target.value)}
+                className="bg-white/5 border-white/20 text-white"
+              />
+            </div>
+
+            {/* Notes */}
+            <div className="space-y-2">
+              <Label className="text-white">Notes</Label>
+              <Textarea
+                placeholder="Additional notes or motivation..."
+                value={formData.notes}
+                onChange={(e) => updateFormData("notes", e.target.value)}
+                className="min-h-24 bg-white/5 border-white/20 text-white placeholder:text-gray-400 resize-none"
+              />
+            </div>
+
+            {/* Actions */}
+            <div className="flex gap-4 max-sm:flex-col">
+              <Button
+                onClick={editingGoal ? updateGoal : addGoal}
+                disabled={!formData.title.trim() || !formData.target}
+                className="flex-1 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+              >
+                {editingGoal ? "Update Goal" : "Save Goal"}
+              </Button>
+              <Button
+                onClick={resetForm}
+                variant="outline"
+                className="border-white/20 text-white hover:bg-white/10"
+              >
+                Cancel
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Goals List */}
+      <div className="space-y-6">
+        {filteredGoals.length === 0 ? (
+          <Card className="bg-white/5 backdrop-blur-md border border-white/10">
+            <CardContent className="p-12 text-center">
+              <Target className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+              <h3 className="text-xl font-semibold text-white mb-2">No goals found</h3>
+              <p className="text-gray-400 mb-4">
+                {filterCategory !== "all" || filterStatus !== "all"
+                  ? "Try adjusting your filters or create a new goal."
+                  : "Start your journey by setting your first goal."}
+              </p>
+              <Button
+                onClick={() => setShowAddForm(true)}
+                className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+              >
+                <Plus className="w-4 h-4 mr-2" /> Create Your First Goal
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredGoals.map((goal) => (
+              <Card
+                key={goal.id}
+                className="bg-white/5 backdrop-blur-md border border-white/10 hover:bg-white/10 transition-all duration-300"
+                style={{ borderLeftColor: goal.status === "completed" ? "#10b981" : "#8b5cf6", borderLeftWidth: "4px" }}
+              >
+                <CardContent className="p-6 space-y-4">
+                  {/* Title & Actions */}
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h3 className="text-lg font-semibold text-white mb-2">{goal.title}</h3>
+                      <div className="flex flex-wrap gap-2 mb-3">
                         <Badge className={getPriorityColor(goal.priority)}>{goal.priority}</Badge>
                         <Badge className={getStatusColor(goal.status)}>{goal.status}</Badge>
                       </div>
-                      <p className="text-gray-300 text-sm mb-2">{goal.description}</p>
-                      <div className="flex items-center space-x-4 text-sm text-gray-400">
+                      {goal.description && (
+                        <p className="text-gray-300 text-sm mb-2 whitespace-pre-wrap break-words">
+                          {goal.description}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-4 text-sm text-gray-400">
                         {goal.category && <span>📂 {goal.category}</span>}
                         {goal.deadline && (
                           <span className="flex items-center">
-                            <Calendar className="w-4 h-4 mr-1" />
-                            {new Date(goal.deadline).toLocaleDateString()}
+                            <Calendar className="w-4 h-4 mr-1" /> {new Date(goal.deadline).toLocaleDateString()}
                           </span>
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center space-x-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => editGoal(goal)}
-                        className="text-gray-400 hover:text-white p-1"
-                      >
+                    <div className="flex space-x-2">
+                      <Button variant="ghost" size="sm" onClick={() => editGoal(goal)} className="text-blue-400 hover:text-blue-300 hover:bg-blue-500/20 p-1">
                         <Edit className="w-4 h-4" />
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => deleteGoal(goal.id)}
-                        className="text-red-400 hover:text-red-300 p-1"
-                      >
+                      <Button variant="ghost" size="sm" onClick={() => deleteGoal(goal.id)} className="text-red-400 hover:text-red-300 hover:bg-red-500/20 p-1">
                         <Trash2 className="w-4 h-4" />
                       </Button>
                     </div>
@@ -691,7 +694,7 @@ export default function GoalsPage() {
                       </span>
                     </div>
                     <Progress value={(goal.current / Math.max(1, goal.target)) * 100} className="h-2" />
-                    <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap gap-2 items-center">
                       <Button
                         size="sm"
                         onClick={() => updateProgress(goal.id, goal.current - 1)}
@@ -722,24 +725,26 @@ export default function GoalsPage() {
                           onClick={() => updateProgress(goal.id, goal.target)}
                           className="bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-600 hover:to-emerald-600 text-white"
                         >
-                          <CheckCircle className="w-4 h-4 mr-1" />
-                          Complete
+                          <CheckCircle className="w-4 h-4 mr-1" /> Complete
                         </Button>
                       )}
                     </div>
                   </div>
 
+                  {/* Notes */}
                   {goal.notes && (
-                    <div className="mt-4 p-3 bg-white/5 rounded-lg">
-                      <p className="text-gray-300 text-sm">{goal.notes}</p>
+                    <div className="p-3 bg-white/5 rounded-lg">
+                      <p className="text-gray-300 text-sm whitespace-pre-wrap break-words">{goal.notes}</p>
                     </div>
                   )}
                 </CardContent>
               </Card>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
-  )
+  </div>
+)
+
 }

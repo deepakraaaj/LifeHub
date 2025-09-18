@@ -1,623 +1,573 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Badge } from "@/components/ui/badge"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Progress } from "@/components/ui/progress"
-import {
-  ArrowLeft,
-  Plus,
-  Calendar,
-  Clock,
-  Flag,
-  Trash2,
-  CheckCircle2,
-  AlertCircle,
-  Target,
-  Filter,
-  X,
-  Edit,
-  Save,
-  User,
-  Tag,
-  FileText,
-} from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Progress } from "@/components/ui/progress"
+import { useToast } from "@/components/ui/use-toast"
+import {
+  Calendar,
+  Clock,
+  Edit,
+  Trash2,
+  Undo2,
+  CheckCircle2,
+  Tag,
+  Filter as FilterIcon,
+  Plus,
+  Bell,
+  Repeat,
+  MapPin,
+  User,
+  Paperclip,
+  FileText,
+  ArrowLeft,
+  AlertTriangle,
+} from "lucide-react"
 import { createClient } from "@supabase/supabase-js"
 
-// --- ENV + Supabase client ---------------------------------------------------
+// -------------------- Supabase --------------------
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""
-
-// only create client if the URL is real (not the placeholder)
 const supabase =
   SUPABASE_URL && !/your-project\.supabase\.co/i.test(SUPABASE_URL) ? createClient(SUPABASE_URL, SUPABASE_KEY) : null
 
-// --- Types -------------------------------------------------------------------
-interface Task {
-  id: string
-  user_id: string
-  title: string
-  description: string
-  priority: "low" | "medium" | "high" | "urgent"
-  category: string
-  due_date: string // ISO date-only string in UI form, DB stores timestamptz
-  due_time: string // HH:MM in UI only (NOT persisted to DB schema shown)
-  estimated_hours: number
-  actual_hours: number
-  completed: boolean
-  completion_percentage: number
-  tags: string[]
-  assigned_to: string
-  project: string
-  location: string
-  reminder_date: string
-  reminder_time: string
-  notes: string
-  attachments: string[]
-  subtasks: SubTask[]
-  created_at: string
-  updated_at: string
-  completed_at?: string
-  recurring: boolean
-  recurring_pattern: "daily" | "weekly" | "monthly" | "yearly" | "custom"
-  recurring_interval: number
-  status: "todo" | "in_progress" | "review" | "completed" | "cancelled"
-}
-
+// -------------------- Types --------------------
 interface SubTask {
   id: string
   title: string
   completed: boolean
   created_at: string
 }
-
-// DB payload type based on your provided schema
-// public.tasks: id, user_id, title, description, completed, priority, category, due_date, created_at, updated_at
-interface DbTaskPayload {
-  id?: string
-  user_id: string | null
+interface Task {
+  id: string
+  user_id: string
   title: string
   description: string | null
-  completed: boolean | null
-  priority: "low" | "medium" | "high" // clamp if UI has "urgent"
+  priority: "low" | "medium" | "high"
   category: string | null
-  due_date: string | null // ISO string for timestamptz
-  created_at?: string
+  due_date: string | null // date-only for UI
+  due_time?: string // HH:MM
+  completed: boolean | null
+  created_at: string
   updated_at?: string
+  estimated_hours?: number
+  actual_hours?: number
+  completion_percentage?: number
+  tags?: string[]
+  assigned_to?: string
+  project?: string
+  location?: string
+  reminder_date?: string
+  reminder_time?: string
+  notes?: string
+  attachments?: string[]
+  subtasks?: SubTask[]
+  completed_at?: string
+  recurring?: boolean
+  recurring_pattern?: "daily" | "weekly" | "monthly" | "yearly"
+  recurring_interval?: number
+  status?: "todo" | "in_progress" | "review" | "completed" | "cancelled"
+  details?: any
 }
 
-const priorities = [
-  { value: "low", label: "Low", color: "bg-green-500/20 text-green-400 border-green-500/30", icon: Flag },
-  { value: "medium", label: "Medium", color: "bg-yellow-500/20 text-yellow-400 border-yellow-500/30", icon: Clock },
-  { value: "high", label: "High", color: "bg-orange-500/20 text-orange-400 border-orange-500/30", icon: AlertCircle },
-  { value: "urgent", label: "Urgent", color: "bg-red-500/20 text-red-400 border-red-500/30", icon: AlertCircle },
-] as const
-
-const categories = [
-  "Personal",
-  "Work",
-  "Health",
-  "Finance",
-  "Learning",
-  "Home",
-  "Travel",
-  "Social",
-  "Shopping",
-  "Family",
-  "Fitness",
-  "Career",
-  "Hobbies",
-  "Maintenance",
-  "Planning",
-]
-
-const statuses = [
-  { value: "todo", label: "To Do", color: "bg-gray-500/20 text-gray-400 border-gray-500/30" },
-  { value: "in_progress", label: "In Progress", color: "bg-blue-500/20 text-blue-400 border-blue-500/30" },
-  { value: "review", label: "Review", color: "bg-purple-500/20 text-purple-400 border-purple-500/30" },
-  { value: "completed", label: "Completed", color: "bg-green-500/20 text-green-400 border-green-500/30" },
-  { value: "cancelled", label: "Cancelled", color: "bg-red-500/20 text-red-400 border-red-500/30" },
-] as const
-
-// --- Helpers -----------------------------------------------------------------
-const toNull = <T extends string | number | undefined | null>(v: T) => (v === "" || v === undefined ? null : v)
-
-const buildDueTimestamp = (date?: string, time?: string) => {
-  if (!date) return null
-  const hhmm = time && time.trim() !== "" ? time : "00:00"
-  const dt = new Date(`${date}T${hhmm}:00`)
-  return isNaN(dt.getTime()) ? null : dt.toISOString()
-}
-
-// The DB schema only allows low|medium|high; clamp urgent->high to avoid CHECK violation
-const normalizePriorityForDB = (p: Task["priority"]): DbTaskPayload["priority"] => (p === "urgent" ? "high" : p)
-
-const makeDbPayload = (
-  userId: string | null,
-  form: typeof initialForm,
-  existing?: Partial<Task>
-): DbTaskPayload => {
-  return {
-    user_id: userId,
-    title: form.title,
-    description: toNull(form.description),
-    completed: form.status === "completed",
-    priority: normalizePriorityForDB(form.priority),
-    category: toNull(form.category),
-    due_date: buildDueTimestamp(form.due_date, form.due_time),
-    // created_at/updated_at can be left to defaults on insert; we'll always send updated_at on update
-    ...(existing?.id ? { updated_at: new Date().toISOString() } : {}),
+// -------------------- UI helpers --------------------
+const priorityBadge = (p?: Task["priority"]) => {
+  const map: Record<string, string> = {
+    low: "bg-green-500/15 text-green-300 border-green-500/30",
+    medium: "bg-yellow-500/15 text-yellow-300 border-yellow-500/30",
+    high: "bg-red-500/15 text-red-300 border-red-500/30",
   }
+  return map[p || "medium"]
+}
+const statusBadge = (s?: Task["status"]) => {
+  const map: Record<string, string> = {
+    todo: "bg-gray-500/15 text-gray-300 border-gray-500/30",
+    in_progress: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+    review: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+    completed: "bg-green-500/15 text-green-300 border-green-500/30",
+    cancelled: "bg-red-500/15 text-red-300 border-red-500/30",
+  }
+  return map[s || "todo"]
 }
 
-const initialForm = {
-  title: "",
-  description: "",
-  priority: "medium" as "low" | "medium" | "high" | "urgent",
-  category: "",
-  due_date: "",
-  due_time: "",
-  estimated_hours: 1,
-  tags: [] as string[],
-  assigned_to: "",
-  project: "",
-  location: "",
-  reminder_date: "",
-  reminder_time: "",
-  notes: "",
-  recurring: false,
-  recurring_pattern: "weekly" as "daily" | "weekly" | "monthly" | "yearly" | "custom",
-  recurring_interval: 1,
-  status: "todo" as "todo" | "in_progress" | "review" | "completed" | "cancelled",
-  subtasks: [] as SubTask[],
-}
+// Palette tokens
+const pageBg = "min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900"
+const gradientPanel =
+  "rounded-2xl border border-white/15 bg-gradient-to-r from-[#3b0f68]/40 via-[#3b0f68]/25 to-[#271049]/40"
+const softButton =
+  "px-3 py-2 rounded-xl border border-white/15 bg-white/5 text-white/90 hover:bg-white/10 data-[active=true]:bg-white data-[active=true]:text-slate-900"
+const pill = "rounded-xl border border-white/15 bg-white/5 text-white/80"
 
+// -------------------- Component --------------------
 export default function TasksPage() {
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [showAddForm, setShowAddForm] = useState(false)
-  const [editingTask, setEditingTask] = useState<Task | null>(null)
-  const [filter, setFilter] = useState<"all" | "pending" | "completed">("all")
-  const [categoryFilter, setCategoryFilter] = useState("all")
-  const [priorityFilter, setPriorityFilter] = useState("all")
-  const [statusFilter, setStatusFilter] = useState("all")
-  const [isLoading, setIsLoading] = useState(true)
-  const [user, setUser] = useState<any>(null)
+  const { toast } = useToast()
   const router = useRouter()
 
-  const [formData, setFormData] = useState({ ...initialForm })
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [user, setUser] = useState<any>(null)
+  const [isLoading, setIsLoading] = useState(true)
+
+  // Schema feature flag
+  const [hasDetails, setHasDetails] = useState<boolean>(false)
+  const [checkedDetails, setCheckedDetails] = useState<boolean>(false)
+
+  // Filters
+  const [filter, setFilter] = useState<"all" | "pending" | "completed">("all")
+  const [categoryFilter, setCategoryFilter] = useState<string>("all")
+  const [priorityFilter, setPriorityFilter] = useState<string>("all")
+  const [statusFilter, setStatusFilter] = useState<string>("all")
+
+  // Add/Edit
+  const [showAdd, setShowAdd] = useState(false)
+  const [editing, setEditing] = useState<Task | null>(null)
+
+  const [form, setForm] = useState({
+    title: "",
+    description: "",
+    priority: "medium" as "low" | "medium" | "high",
+    category: "",
+    due_date: "",
+    due_time: "",
+    estimated_hours: 1,
+    actual_hours: 0,
+    tags: [] as string[],
+    assigned_to: "",
+    project: "",
+    location: "",
+    reminder_date: "",
+    reminder_time: "",
+    notes: "",
+    attachments: [] as string[],
+    subtasks: [] as SubTask[],
+    recurring: false,
+    recurring_pattern: "weekly" as "daily" | "weekly" | "monthly" | "yearly",
+    recurring_interval: 1,
+    status: "todo" as "todo" | "in_progress" | "review" | "completed" | "cancelled",
+  })
   const [newTag, setNewTag] = useState("")
   const [newSubtask, setNewSubtask] = useState("")
+  const [newAttachment, setNewAttachment] = useState("")
 
+  // -------------------- helpers --------------------
+  const ensureDb = () => {
+    if (!supabase) {
+      toast({
+        variant: "destructive",
+        title: "Database not connected",
+        description: "Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+      })
+      return false
+    }
+    return true
+  }
+  const toISO = (date?: string, time?: string) => {
+    if (!date) return null
+    const hhmm = time && time.trim() !== "" ? time : "00:00"
+    const dt = new Date(`${date}T${hhmm}:00`)
+    return isNaN(dt.getTime()) ? null : dt.toISOString()
+  }
+  const fromISOToParts = (iso?: string | null) => {
+    if (!iso) return { date: "", time: "" }
+    const d = new Date(iso)
+    return { date: d.toISOString().split("T")[0], time: d.toISOString().slice(11, 16) }
+  }
+
+  // Detect details column (non-crashing, non-overlay)
+  const detectDetailsColumn = async () => {
+    if (!ensureDb()) {
+      setCheckedDetails(true)
+      return
+    }
+    try {
+      const probe = await supabase.from("tasks").select("details").limit(1)
+      if (probe.error) {
+        setHasDetails(false)
+        setCheckedDetails(true)
+        // Use warn to avoid Next error overlay
+        console.warn("[Schema] tasks.details missing. Advanced fields will not persist until you add the column.")
+        return
+      }
+      setHasDetails(true)
+      setCheckedDetails(true)
+    } catch (err: any) {
+      console.warn("[Schema probe error]", err?.message ?? err)
+      setHasDetails(false)
+      setCheckedDetails(true)
+    }
+  }
+
+  const loadTasks = async (userId: string) => {
+    setIsLoading(true)
+    if (!ensureDb()) {
+      setIsLoading(false)
+      return
+    }
+    try {
+      const columns = `
+        id,user_id,title,description,completed,priority,category,due_date,created_at,updated_at,
+        due_time,estimated_hours,actual_hours,completion_percentage,tags,assigned_to,project,location,
+        reminder_date,reminder_time,notes,attachments,subtasks,recurring,recurring_pattern,recurring_interval,
+        status,details
+      `
+      const { data, error } = await supabase
+        .from("tasks")
+        .select(columns)
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+
+      if (error) throw error
+
+      const mapped: Task[] = (data || []).map((row: any) => {
+        const details = (row.details ?? {}) as any
+        const parts = fromISOToParts(row.due_date)
+        return {
+          id: row.id,
+          user_id: row.user_id,
+          title: row.title,
+          description: row.description ?? details.description ?? "",
+          priority: row.priority ?? details.priority ?? "medium",
+          category: row.category ?? details.category ?? "",
+          due_date: parts.date,
+          due_time: row.due_time ?? details.due_time ?? parts.time,
+          completed: row.completed ?? details.completed ?? false,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          estimated_hours: row.estimated_hours ?? details.estimated_hours ?? 1,
+          actual_hours: row.actual_hours ?? details.actual_hours ?? 0,
+          completion_percentage: row.completion_percentage ?? details.completion_percentage ?? (row.completed ? 100 : 0),
+          tags: row.tags ?? details.tags ?? [],
+          assigned_to: row.assigned_to ?? details.assigned_to ?? "",
+          project: row.project ?? details.project ?? "",
+          location: row.location ?? details.location ?? "",
+          reminder_date: row.reminder_date ?? details.reminder_date ?? "",
+          reminder_time: row.reminder_time ?? details.reminder_time ?? "",
+          notes: row.notes ?? details.notes ?? "",
+          attachments: row.attachments ?? details.attachments ?? [],
+          subtasks: row.subtasks ?? details.subtasks ?? [],
+          recurring: row.recurring ?? details.recurring ?? false,
+          recurring_pattern: row.recurring_pattern ?? details.recurring_pattern ?? "weekly",
+          recurring_interval: row.recurring_interval ?? details.recurring_interval ?? 1,
+          status: row.status ?? details.status ?? (row.completed ? "completed" : "todo"),
+          details: row.details,
+        } as Task
+      })
+      setTasks(mapped)
+    } catch (err: any) {
+      console.warn("[DB:loadTasks]", err?.message ?? err)
+      try {
+        console.warn("[DB:loadTasks:raw]", JSON.stringify(err, null, 2))
+      } catch {}
+      toast({ variant: "destructive", title: "Failed to load tasks" })
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const saveTask = async () => {
+    if (!user || !form.title.trim()) return
+    if (!ensureDb()) return
+
+    const dueIso = toISO(form.due_date, form.due_time)
+
+    // Always set both top-level and details fields
+    const payload = {
+      user_id: user.id,
+      title: form.title,
+      description: form.description || null,
+      completed: form.status === "completed",
+      priority: form.priority,
+      category: form.category || null,
+      due_date: dueIso || null,
+      due_time: form.due_time || null,
+      estimated_hours: form.estimated_hours,
+      actual_hours: form.actual_hours,
+      completion_percentage: form.subtasks.length
+        ? Math.round((form.subtasks.filter((s) => s.completed).length / form.subtasks.length) * 100)
+        : form.status === "completed"
+        ? 100
+        : 0,
+      tags: form.tags,
+      assigned_to: form.assigned_to,
+      project: form.project,
+      location: form.location,
+      reminder_date: form.reminder_date || null,
+      reminder_time: form.reminder_time || null,
+      notes: form.notes || null,
+      attachments: form.attachments,
+      subtasks: form.subtasks,
+      recurring: form.recurring,
+      recurring_pattern: form.recurring_pattern,
+      recurring_interval: form.recurring_interval,
+      status: form.status,
+      details: {
+        ...form,
+        completion_percentage: form.subtasks.length
+          ? Math.round((form.subtasks.filter((s) => s.completed).length / form.subtasks.length) * 100)
+          : form.status === "completed"
+          ? 100
+          : 0,
+      },
+    }
+
+    try {
+      if (editing) {
+        const { error } = await supabase
+          .from("tasks")
+          .update(payload)
+          .eq("id", editing.id)
+        if (error) throw error
+        toast({ title: hasDetails ? "Task updated" : "Task updated (core fields)" })
+        if (!hasDetails)
+          toast({
+            variant: "destructive",
+            title: "Advanced fields weren’t saved",
+            description: "Add `details JSONB` to persist tags, subtasks, etc.",
+          })
+      } else {
+        const { error } = await supabase.from("tasks").insert([payload])
+        if (error) throw error
+        toast({ title: hasDetails ? "Task created" : "Task created (core fields)" })
+        if (!hasDetails)
+          toast({
+            variant: "destructive",
+            title: "Advanced fields weren’t saved",
+            description: "Add `details JSONB` to persist tags, subtasks, etc.",
+          })
+      }
+      setShowAdd(false)
+      setEditing(null)
+      resetForm()
+      await loadTasks(user.id)
+    } catch (err: any) {
+      console.warn("[DB:saveTask]", err?.message ?? err)
+      try {
+        console.warn("[DB:saveTask:raw]", JSON.stringify(err, null, 2))
+      } catch {}
+      toast({ variant: "destructive", title: "Failed to save task" })
+    }
+  }
+
+  const resetForm = () => {
+    setForm({
+      title: "",
+      description: "",
+      priority: "medium",
+      category: "",
+      due_date: "",
+      due_time: "",
+      estimated_hours: 1,
+      actual_hours: 0,
+      tags: [],
+      assigned_to: "",
+      project: "",
+      location: "",
+      reminder_date: "",
+      reminder_time: "",
+      notes: "",
+      attachments: [],
+      subtasks: [],
+      recurring: false,
+      recurring_pattern: "weekly",
+      recurring_interval: 1,
+      status: "todo",
+    })
+    setNewTag("")
+    setNewSubtask("")
+    setNewAttachment("")
+  }
+
+  const startEdit = (t: Task) => {
+    setEditing(t)
+    setForm({
+      title: t.title,
+      description: t.description || "",
+      priority: t.priority || "medium",
+      category: t.category || "",
+      due_date: t.due_date || "",
+      due_time: t.due_time || "",
+      estimated_hours: t.estimated_hours ?? 1,
+      actual_hours: t.actual_hours ?? 0,
+      tags: t.tags ?? [],
+      assigned_to: t.assigned_to ?? "",
+      project: t.project ?? "",
+      location: t.location ?? "",
+      reminder_date: t.reminder_date ?? "",
+      reminder_time: t.reminder_time ?? "",
+      notes: t.notes ?? "",
+      attachments: t.attachments ?? [],
+      subtasks: t.subtasks ?? [],
+      recurring: t.recurring ?? false,
+      recurring_pattern: t.recurring_pattern ?? "weekly",
+      recurring_interval: t.recurring_interval ?? 1,
+      status: t.status ?? (t.completed ? "completed" : "todo"),
+    })
+    setShowAdd(true)
+  }
+
+  const toggleComplete = async (task: Task, makeCompleted: boolean) => {
+    if (!user || !ensureDb()) return
+    try {
+      // If details not present, still flip the core completed flag.
+      const payload = hasDetails
+        ? { completed: makeCompleted, details: { ...(task.details || {}), status: makeCompleted ? "completed" : "todo" } }
+        : { completed: makeCompleted }
+
+      const { error } = await supabase.from("tasks").update(payload).eq("id", task.id)
+      if (error) throw error
+      await loadTasks(user.id)
+      toast({ title: makeCompleted ? "Task completed" : "Completion undone" })
+      if (!hasDetails)
+        toast({
+          variant: "destructive",
+          title: "Advanced status not tracked",
+          description: "Add `details JSONB` to track status history/percent.",
+        })
+    } catch (err: any) {
+      console.warn("[DB:toggleComplete]", err?.message ?? err)
+      try {
+        console.warn("[DB:toggleComplete:raw]", JSON.stringify(err, null, 2))
+      } catch {}
+      toast({ variant: "destructive", title: "Failed to update task" })
+    }
+  }
+
+  const deleteTask = async (task: Task) => {
+    if (!user || !ensureDb()) return
+    try {
+      const { error } = await supabase.from("tasks").delete().eq("id", task.id)
+      if (error) throw error
+      await loadTasks(user.id)
+      toast({ title: "Task deleted" })
+    } catch (err: any) {
+      console.warn("[DB:deleteTask]", err?.message ?? err)
+      try {
+        console.warn("[DB:deleteTask:raw]", JSON.stringify(err, null, 2))
+      } catch {}
+      toast({ variant: "destructive", title: "Failed to delete task" })
+    }
+  }
+
+  // -------------------- Effects --------------------
   useEffect(() => {
     const userData = localStorage.getItem("lifehub_user")
     if (!userData) {
       router.push("/auth")
       return
     }
-    const parsedUser = JSON.parse(userData)
-    setUser(parsedUser)
-    loadTasks(parsedUser.id)
+    const parsed = JSON.parse(userData)
+    setUser(parsed)
+
+    ;(async () => {
+      await detectDetailsColumn()
+      await loadTasks(parsed.id)
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router])
 
-  const loadTasks = async (userId: string) => {
-    try {
-      if (supabase) {
-        try {
-          const { data, error } = await supabase
-            .from("tasks")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-
-          if (error) throw error
-          if (data) {
-            // Adapt rows (DB has fewer columns). Fill UI fields with defaults.
-            const transformed: Task[] = data.map((row: any) => ({
-              id: row.id,
-              user_id: row.user_id,
-              title: row.title,
-              description: row.description ?? "",
-              priority: (row.priority as Task["priority"]) ?? "medium",
-              category: row.category ?? "",
-              // split timestamptz back into date string (YYYY-MM-DD) and keep time separately in UI only
-              due_date: row.due_date ? new Date(row.due_date).toISOString().split("T")[0] : "",
-              due_time: row.due_date ? new Date(row.due_date).toISOString().slice(11, 16) : "",
-              estimated_hours: 1,
-              actual_hours: 0,
-              completed: !!row.completed,
-              completion_percentage: row.completed ? 100 : 0,
-              tags: [],
-              assigned_to: "",
-              project: "",
-              location: "",
-              reminder_date: "",
-              reminder_time: "",
-              notes: "",
-              attachments: [],
-              subtasks: [],
-              created_at: row.created_at ?? new Date().toISOString(),
-              updated_at: row.updated_at ?? new Date().toISOString(),
-              completed_at: row.completed ? row.updated_at ?? new Date().toISOString() : undefined,
-              recurring: false,
-              recurring_pattern: "weekly",
-              recurring_interval: 1,
-              status: row.completed ? "completed" : "todo",
-            }))
-            setTasks(transformed)
-            return
-          }
-        } catch (err) {
-          console.warn("Supabase loadTasks failed, using local storage", err)
-        }
-      }
-      const localTasks = JSON.parse(localStorage.getItem(`lifehub_tasks_${userId}`) || "[]")
-      setTasks(localTasks)
-    } catch (error) {
-      console.error("Error loading tasks:", error)
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const resetForm = () => {
-    setFormData({ ...initialForm })
-    setNewTag("")
-    setNewSubtask("")
-    setShowAddForm(false)
-    setEditingTask(null)
-  }
-
-  const loadTaskForEdit = (task: Task) => {
-    setFormData({
-      title: task.title,
-      description: task.description,
-      priority: task.priority,
-      category: task.category,
-      due_date: task.due_date,
-      due_time: task.due_time,
-      estimated_hours: task.estimated_hours,
-      tags: task.tags || [],
-      assigned_to: task.assigned_to,
-      project: task.project,
-      location: task.location,
-      reminder_date: task.reminder_date,
-      reminder_time: task.reminder_time,
-      notes: task.notes,
-      recurring: task.recurring,
-      recurring_pattern: task.recurring_pattern,
-      recurring_interval: task.recurring_interval,
-      status: task.status,
-      subtasks: task.subtasks || [],
-    })
-    setEditingTask(task)
-    setShowAddForm(true)
-  }
-
-  const addOrUpdateTask = async () => {
-    if (!formData.title.trim() || !user) return
-
-    // Build the full UI Task (for local storage + UI list)
-    const baseTaskData: Omit<Task, "id" | "created_at"> = {
-      user_id: user.id,
-      title: formData.title,
-      description: formData.description,
-      priority: formData.priority,
-      category: formData.category,
-      due_date: formData.due_date,
-      due_time: formData.due_time,
-      estimated_hours: formData.estimated_hours,
-      actual_hours: 0,
-      completed: formData.status === "completed",
-      completion_percentage: formData.status === "completed" ? 100 : 0,
-      tags: formData.tags,
-      assigned_to: formData.assigned_to,
-      project: formData.project,
-      location: formData.location,
-      reminder_date: formData.reminder_date,
-      reminder_time: formData.reminder_time,
-      notes: formData.notes,
-      attachments: [],
-      subtasks: formData.subtasks,
-      recurring: formData.recurring,
-      recurring_pattern: formData.recurring_pattern,
-      recurring_interval: formData.recurring_interval,
-      status: formData.status,
-      updated_at: new Date().toISOString(),
-      completed_at: formData.status === "completed" ? new Date().toISOString() : undefined,
-    }
-
-    try {
-      if (editingTask) {
-        // Update existing task
-        const updatedTask: Task = {
-          ...editingTask,
-          ...baseTaskData,
-        }
-
-        // Send only DB columns to Supabase (avoid empty string for timestamptz)
-        if (supabase) {
-          try {
-            const payload: DbTaskPayload = makeDbPayload(user.id, formData, { id: editingTask.id })
-            const { error } = await supabase.from("tasks").update(payload).eq("id", editingTask.id)
-            if (error) throw error
-          } catch (err) {
-            console.warn("Supabase updateTask failed, using local fallback", err)
-          }
-        }
-
-        const updatedTasks = tasks.map((t) => (t.id === editingTask.id ? updatedTask : t))
-        setTasks(updatedTasks)
-        localStorage.setItem(`lifehub_tasks_${user.id}`, JSON.stringify(updatedTasks))
-      } else {
-        // Add new task
-        const newTask: Task = {
-          id: crypto.randomUUID(),
-          ...baseTaskData,
-          created_at: new Date().toISOString(),
-        }
-
-        if (supabase) {
-          try {
-            // Insert minimal payload aligned to DB schema
-            const payload: DbTaskPayload = makeDbPayload(user.id, formData)
-            const { data, error } = await supabase.from("tasks").insert([payload]).select()
-            if (error) throw error
-            if (data && data[0]) {
-              // Merge DB-generated fields back to UI task where possible
-              const dbRow = data[0]
-              newTask.id = dbRow.id
-              newTask.created_at = dbRow.created_at ?? newTask.created_at
-              newTask.updated_at = dbRow.updated_at ?? newTask.updated_at
-            }
-          } catch (err) {
-            console.warn("Supabase addTask failed, storing locally", err)
-          }
-        }
-
-        const updatedTasks = [newTask, ...tasks]
-        setTasks(updatedTasks)
-        localStorage.setItem(`lifehub_tasks_${user.id}`, JSON.stringify(updatedTasks))
-
-        // Award points for creating task
-        const updatedUser = { ...user, lifePoints: (user.lifePoints ?? 0) + 10 }
-        localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
-      }
-
-      resetForm()
-    } catch (error) {
-      console.error("Error saving task:", error)
-    }
-  }
-
-  const toggleTask = async (taskId: string) => {
-    const task = tasks.find((t) => t.id === taskId)
-    if (!task) return
-
-    const newStatus: Task["status"] = task.completed ? "todo" : "completed"
-
-    const updatedTask: Task = {
-      ...task,
-      completed: !task.completed,
-      status: newStatus,
-      completion_percentage: !task.completed ? 100 : 0,
-      completed_at: !task.completed ? new Date().toISOString() : undefined,
-      updated_at: new Date().toISOString(),
-    }
-
-    try {
-      if (supabase) {
-        try {
-          // Only send columns that exist in DB
-          const payload: Partial<DbTaskPayload> = {
-            completed: updatedTask.completed,
-            priority: normalizePriorityForDB(updatedTask.priority),
-            // keep due_date as-is from DB (we don't recompute here)
-            // updated_at will be set
-            updated_at: updatedTask.updated_at,
-            title: updatedTask.title,
-            description: toNull(updatedTask.description),
-            category: toNull(updatedTask.category),
-          }
-          const { error } = await supabase.from("tasks").update(payload).eq("id", taskId)
-          if (error) throw error
-        } catch (err) {
-          console.warn("Supabase toggleTask failed, using local fallback", err)
-        }
-      }
-
-      const updatedTasks = tasks.map((t) => (t.id === taskId ? updatedTask : t))
-      setTasks(updatedTasks)
-      localStorage.setItem(`lifehub_tasks_${user.id}`, JSON.stringify(updatedTasks))
-
-      // Award points for completing task
-      if (!task.completed && updatedTask.completed && user) {
-        const points =
-          task.priority === "urgent" ? 30 : task.priority === "high" ? 20 : task.priority === "medium" ? 15 : 10
-        const updatedUser = { ...user, lifePoints: (user.lifePoints ?? 0) + points }
-        localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
-      }
-    } catch (error) {
-      console.error("Error toggling task:", error)
-    }
-  }
-
-  const deleteTask = async (taskId: string) => {
-    try {
-      if (supabase) {
-        try {
-          const { error } = await supabase.from("tasks").delete().eq("id", taskId)
-          if (error) throw error
-        } catch (err) {
-          console.warn("Supabase deleteTask failed, using local fallback", err)
-        }
-      }
-
-      const updatedTasks = tasks.filter((t) => t.id !== taskId)
-      setTasks(updatedTasks)
-      localStorage.setItem(`lifehub_tasks_${user.id}`, JSON.stringify(updatedTasks))
-    } catch (error) {
-      console.error("Error deleting task:", error)
-    }
-  }
-
-  const addTag = () => {
-    if (newTag.trim() && !formData.tags.includes(newTag.trim())) {
-      setFormData({ ...formData, tags: [...formData.tags, newTag.trim()] })
-      setNewTag("")
-    }
-  }
-
-  const removeTag = (tagToRemove: string) => {
-    setFormData({ ...formData, tags: formData.tags.filter((tag) => tag !== tagToRemove) })
-  }
-
-  const addSubtask = () => {
-    if (newSubtask.trim()) {
-      const subtask: SubTask = {
-        id: crypto.randomUUID(),
-        title: newSubtask.trim(),
-        completed: false,
-        created_at: new Date().toISOString(),
-      }
-      setFormData({ ...formData, subtasks: [...formData.subtasks, subtask] })
-      setNewSubtask("")
-    }
-  }
-
-  const removeSubtask = (subtaskId: string) => {
-    setFormData({ ...formData, subtasks: formData.subtasks.filter((st) => st.id !== subtaskId) })
-  }
-
-  const toggleSubtask = (subtaskId: string) => {
-    setFormData({
-      ...formData,
-      subtasks: formData.subtasks.map((st) => (st.id === subtaskId ? { ...st, completed: !st.completed } : st)),
-    })
-  }
-
-  const filteredTasks = tasks.filter((task) => {
-    const statusMatch =
-      filter === "all" || (filter === "pending" && !task.completed) || (filter === "completed" && task.completed)
-
-    const categoryMatch = categoryFilter === "all" || task.category === categoryFilter
-    const priorityMatch = priorityFilter === "all" || task.priority === priorityFilter
-    const statusFilterMatch = statusFilter === "all" || task.status === statusFilter
-
-    return statusMatch && categoryMatch && priorityMatch && statusFilterMatch
-  })
-
-  const completedTasks = tasks.filter((task) => task.completed).length
-  const totalTasks = tasks.length
-  const completionRate = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0
-
-  const overdueTasks = tasks.filter((task) => {
-    if (!task.due_date) return false
-    const due = new Date(`${task.due_date}T${task.due_time || "00:00"}:00`)
-    const now = new Date()
-    return !task.completed && due.getTime() < now.getTime()
+  // -------------------- Derived stats --------------------
+  const completedCount = tasks.filter((t) => !!t.completed).length
+  const totalCount = tasks.length
+  
+  const completionRate = totalCount ? (completedCount / totalCount) * 100 : 0
+  const overdueCount = tasks.filter((t) => {
+    if (!t.due_date) return false
+    const dt = new Date(`${t.due_date}T${t.due_time || "00:00"}:00`)
+    return !t.completed && dt.getTime() < Date.now()
   }).length
-
-  const todayTasks = tasks.filter((task) => {
-    if (!task.due_date) return false
+  const todayCount = tasks.filter((t) => {
+    if (!t.due_date) return false
     const todayISO = new Date().toISOString().split("T")[0]
-    return task.due_date === todayISO && !task.completed
+    return t.due_date === todayISO && !t.completed
   }).length
 
-  const getPriorityData = (priority: string) => {
-    return priorities.find((p) => p.value === priority) || priorities[1]
-  }
+  // -------------------- Filtering --------------------
+  const filtered = useMemo(() => {
+    return tasks.filter((t: Task) => {
+      const statusMatch = filter === "all" || (filter === "pending" && !t.completed) || (filter === "completed" && !!t.completed)
+      const categoryMatch = categoryFilter === "all" || (t.category || "") === categoryFilter
+      const priorityMatch = priorityFilter === "all" || (t.priority || "medium") === priorityFilter
+      const statusFilterMatch = statusFilter === "all" || (statusFilter === "completed" ? !!t.completed : !t.completed)
+      return statusMatch && categoryMatch && priorityMatch && statusFilterMatch
+    })
+  }, [tasks, filter, categoryFilter, priorityFilter, statusFilter])
 
-  const getStatusData = (status: string) => {
-    return statuses.find((s) => s.value === status) || statuses[0]
-  }
-
-  const isOverdue = (dueDate: string, completed: boolean, time?: string) => {
-    if (!dueDate) return false
-    const dt = new Date(`${dueDate}T${time || "00:00"}:00`)
-    return !completed && dt.getTime() < Date.now()
-  }
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center">
-        <div className="text-white">Loading...</div>
-      </div>
-    )
-  }
-
+  // -------------------- Render --------------------
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
+    <div className={pageBg}>
       {/* Header */}
-      <header className="border-b border-white/10 bg-white/5 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <Link href="/dashboard">
-                <Button variant="ghost" size="icon" className="text-white hover:bg-white/10">
-                  <ArrowLeft className="w-5 h-5" />
-                </Button>
-              </Link>
-              <div>
-                <h1 className="text-xl sm:text-2xl font-bold text-white">Task Manager</h1>
-                <p className="text-gray-400 text-sm">Organize and track your tasks efficiently</p>
-              </div>
+      <header className="sticky top-0 z-30 backdrop-blur border-b border-white/10 bg-white/5">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Link href="/dashboard" className="inline-flex">
+              <Button variant="ghost" size="icon" className="text-white hover:bg-white/10">
+                <ArrowLeft className="w-5 h-5" />
+              </Button>
+            </Link>
+            <div>
+              <h1 className="text-white font-bold text-2xl">Task Manager</h1>
+              <p className="text-white/60 text-sm">Organize and track your tasks efficiently</p>
             </div>
-            <div className="flex items-center space-x-2">
-              <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">
-                <Target className="w-4 h-4 mr-1" />
-                {totalTasks} tasks
-              </Badge>
-              <Badge className="bg-green-500/20 text-green-400 border-green-500/30">
-                <CheckCircle2 className="w-4 h-4 mr-1" />
-                {completedTasks} done
-              </Badge>
-            </div>
+          </div>
+          <div className="flex gap-2">
+            <Badge className="bg-blue-500/15 text-blue-300 border-blue-500/30">{totalCount} tasks</Badge>
+            <Badge className="bg-green-500/15 text-green-300 border-green-500/30">{completedCount} done</Badge>
           </div>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        {/* Statistics */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div className="max-w-7xl mx-auto px-4 py-6">
+        {/* Inline schema banner (shows only if details missing) */}
+        {checkedDetails && !hasDetails && (
+          <div className="rounded-2xl border border-yellow-400/30 bg-yellow-500/10 text-yellow-200 px-4 py-3 mb-6 flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 mt-0.5 shrink-0" />
+            <div className="text-sm leading-relaxed">
+              <div className="font-semibold">Advanced fields won’t be saved until you add <code>tasks.details</code>.</div>
+              <div className="opacity-90">
+                Run this once in Supabase SQL:
+                <br />
+                <code>alter table public.tasks add column if not exists details jsonb default '&#123;&#125;'::jsonb;</code>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Stat tiles */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardContent className="p-4 text-center">
-              <Target className="w-8 h-8 text-blue-400 mx-auto mb-2" />
-              <div className="text-2xl font-bold text-white">{totalTasks}</div>
+              <div className="text-2xl font-bold text-white">{totalCount}</div>
               <div className="text-gray-400 text-sm">Total Tasks</div>
             </CardContent>
           </Card>
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardContent className="p-4 text-center">
-              <CheckCircle2 className="w-8 h-8 text-green-400 mx-auto mb-2" />
-              <div className="text-2xl font-bold text-white">{completedTasks}</div>
+              <div className="text-2xl font-bold text-white">{completedCount}</div>
               <div className="text-gray-400 text-sm">Completed</div>
             </CardContent>
           </Card>
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardContent className="p-4 text-center">
-              <Calendar className="w-8 h-8 text-orange-400 mx-auto mb-2" />
-              <div className="text-2xl font-bold text-white">{todayTasks}</div>
+              <div className="text-2xl font-bold text-white">{todayCount}</div>
               <div className="text-gray-400 text-sm">Due Today</div>
             </CardContent>
           </Card>
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardContent className="p-4 text-center">
-              <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
-              <div className="text-2xl font-bold text-white">{overdueTasks}</div>
+              <div className="text-2xl font-bold text-white">{overdueCount}</div>
               <div className="text-gray-400 text-sm">Overdue</div>
             </CardContent>
           </Card>
         </div>
 
-        {/* Progress */}
+        {/* Overall Progress */}
         <Card className="mb-6 bg-white/5 backdrop-blur-md border border-white/10">
           <CardHeader>
             <CardTitle className="text-white">Overall Progress</CardTitle>
@@ -633,593 +583,630 @@ export default function TasksPage() {
           </CardContent>
         </Card>
 
-        {/* Filters and Add Button */}
-        <Card className="mb-6 bg-white/5 backdrop-blur-md border border-white/10">
-          <CardContent className="p-4">
-            <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant={filter === "all" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setFilter("all")}
-                  className={filter === "all" ? "" : "border-white/20 text-white hover:bg-white/10"}
-                >
-                  All
-                </Button>
-                <Button
-                  variant={filter === "pending" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setFilter("pending")}
-                  className={filter === "pending" ? "" : "border-white/20 text-white hover:bg-white/10"}
-                >
-                  Pending
-                </Button>
-                <Button
-                  variant={filter === "completed" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setFilter("completed")}
-                  className={filter === "completed" ? "" : "border-white/20 text-white hover:bg-white/10"}
-                >
-                  Completed
-                </Button>
+        {/* Filters ribbon */}
+        <div className={`p-3 mb-6 ${gradientPanel}`}>
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap gap-2">
+              <Button className={softButton} data-active={filter === "all"} onClick={() => setFilter("all")}>
+                All
+              </Button>
+              <Button className={softButton} data-active={filter === "pending"} onClick={() => setFilter("pending")}>
+                Pending
+              </Button>
+              <Button className={softButton} data-active={filter === "completed"} onClick={() => setFilter("completed")}>
+                Completed
+              </Button>
 
+              <div className={`flex items-center gap-2 px-2 ${pill}`}>
+                <FilterIcon className="w-4 h-4 opacity-80" />
                 <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                  <SelectTrigger className="w-40 bg-white/5 border-white/20 text-white">
-                    <Filter className="w-4 h-4 mr-2" />
-                    <SelectValue />
+                  <SelectTrigger className="bg-transparent border-none focus:ring-0 text-white/80 p-0">
+                    <SelectValue placeholder="All Categories" />
                   </SelectTrigger>
-                  <SelectContent className="bg-slate-800 border-white/20">
-                    <SelectItem value="all" className="text-white hover:bg-white/10">
-                      All Categories
-                    </SelectItem>
-                    {categories.map((category) => (
-                      <SelectItem key={category} value={category} className="text-white hover:bg-white/10">
-                        {category}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-                  <SelectTrigger className="w-32 bg-white/5 border-white/20 text-white">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-slate-800 border-white/20">
-                    <SelectItem value="all" className="text-white hover:bg-white/10">
-                      All Priority
-                    </SelectItem>
-                    {priorities.map((priority) => (
-                      <SelectItem key={priority.value} value={priority.value} className="text-white hover:bg-white/10">
-                        {priority.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="w-32 bg-white/5 border-white/20 text-white">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-slate-800 border-white/20">
-                    <SelectItem value="all" className="text-white hover:bg-white/10">
-                      All Status
-                    </SelectItem>
-                    {statuses.map((status) => (
-                      <SelectItem key={status.value} value={status.value} className="text-white hover:bg-white/10">
-                        {status.label}
-                      </SelectItem>
-                    ))}
+                  <SelectContent className="bg-slate-900 border-white/10 text-white">
+                    <SelectItem value="all">All Categories</SelectItem>
+                    <SelectItem value="Personal">Personal</SelectItem>
+                    <SelectItem value="Work">Work</SelectItem>
+                    <SelectItem value="Ideas">Ideas</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
+              <div className={pill}>
+                <Select value={priorityFilter} onValueChange={setPriorityFilter}>
+                  <SelectTrigger className="bg-transparent border-none focus:ring-0 text-white/80 px-3">
+                    <SelectValue placeholder="All Priority" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-900 border-white/10 text-white">
+                    <SelectItem value="all">All Priority</SelectItem>
+                    <SelectItem value="low">low</SelectItem>
+                    <SelectItem value="medium">medium</SelectItem>
+                    <SelectItem value="high">high</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className={pill}>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="bg-transparent border-none focus:ring-0 text-white/80 px-3">
+                    <SelectValue placeholder="All Status" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-900 border-white/10 text-white">
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="completed">Completed</SelectItem>
+                    <SelectItem value="pending">Pending</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
               <Button
-                onClick={() => setShowAddForm(true)}
                 className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+                onClick={() => {
+                  setShowAdd((v) => !v)
+                  if (!showAdd) {
+                    setEditing(null)
+                    resetForm()
+                  }
+                }}
               >
-                <Plus className="w-4 h-4 mr-2" />
-                Add Task
+                <Plus className="w-4 h-4 mr-2" /> Add Task
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
-        {/* Add/Edit Task Form */}
-        {showAddForm && (
-          <Card className="mb-8 bg-white/5 backdrop-blur-md border border-white/10">
-            <CardHeader>
-              <CardTitle className="text-white flex items-center justify-between">
-                <span>{editingTask ? "Edit Task" : "Add New Task"}</span>
-                <Button variant="ghost" size="icon" onClick={resetForm} className="text-white hover:bg-white/10">
-                  <X className="w-4 h-4" />
-                </Button>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {/* Basic Information */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Task Title *</Label>
-                  <Input
-                    placeholder="What needs to be done?"
-                    value={formData.title}
-                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Category</Label>
-                  <Select value={formData.category} onValueChange={(value) => setFormData({ ...formData, category: value })}>
-                    <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                      <SelectValue placeholder="Select category" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-slate-800 border-white/20">
-                      {categories.map((category) => (
-                        <SelectItem key={category} value={category} className="text-white hover:bg-white/10">
-                          {category}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-white">Description</Label>
-                <Textarea
-                  placeholder="Add more details..."
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  rows={3}
-                />
-              </div>
-
-              {/* Priority and Status */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Priority</Label>
-                  <Select value={formData.priority} onValueChange={(value: any) => setFormData({ ...formData, priority: value })}>
-                    <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-slate-800 border-white/20">
-                      {priorities.map((priority) => (
-                        <SelectItem key={priority.value} value={priority.value} className="text-white hover:bg-white/10">
-                          {priority.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Status</Label>
-                  <Select value={formData.status} onValueChange={(value: any) => setFormData({ ...formData, status: value })}>
-                    <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-slate-800 border-white/20">
-                      {statuses.map((status) => (
-                        <SelectItem key={status.value} value={status.value} className="text-white hover:bg-white/10">
-                          {status.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Estimated Hours</Label>
-                  <Input
-                    type="number"
-                    min="0.5"
-                    step="0.5"
-                    value={formData.estimated_hours}
-                    onChange={(e) => setFormData({ ...formData, estimated_hours: Number.parseFloat(e.target.value) || 1 })}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
-              </div>
-
-              {/* Due Date and Time */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Due Date</Label>
-                  <Input
-                    type="date"
-                    value={formData.due_date}
-                    onChange={(e) => setFormData({ ...formData, due_date: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Due Time</Label>
-                  <Input
-                    type="time"
-                    value={formData.due_time}
-                    onChange={(e) => setFormData({ ...formData, due_time: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
-              </div>
-
-              {/* Additional Fields */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Assigned To</Label>
-                  <Input
-                    placeholder="Person responsible"
-                    value={formData.assigned_to}
-                    onChange={(e) => setFormData({ ...formData, assigned_to: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Project</Label>
-                  <Input
-                    placeholder="Related project"
-                    value={formData.project}
-                    onChange={(e) => setFormData({ ...formData, project: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-white">Location</Label>
+        {/* Add/Edit form */}
+        {showAdd && (
+          <div className="rounded-2xl border border-white/15 bg-white/5 p-4 space-y-4 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <Label className="text-white/80">Title *</Label>
                 <Input
-                  placeholder="Where will this task be done?"
-                  value={formData.location}
-                  onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
                 />
               </div>
-
-              {/* Reminder */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-white">Reminder Date</Label>
-                  <Input
-                    type="date"
-                    value={formData.reminder_date}
-                    onChange={(e) => setFormData({ ...formData, reminder_date: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-white">Reminder Time</Label>
-                  <Input
-                    type="time"
-                    value={formData.reminder_time}
-                    onChange={(e) => setFormData({ ...formData, reminder_time: e.target.value })}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
+              <div>
+                <Label className="text-white/80">Category</Label>
+                <Input
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                />
               </div>
+            </div>
 
-              {/* Tags */}
-              <div className="space-y-2">
-                <Label className="text-white">Tags</Label>
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {formData.tags.map((tag) => (
-                    <Badge key={tag} className="bg-blue-500/20 text-blue-400 border-blue-500/30">
-                      {tag}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => removeTag(tag)}
-                        className="ml-1 p-0 h-auto text-blue-400 hover:text-blue-300"
-                      >
-                        <X className="w-3 h-3" />
-                      </Button>
+            <div>
+              <Label className="text-white/80">Description</Label>
+              <Input
+                className="bg-white/5 border-white/10 text-white"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div>
+                <Label className="text-white/80">Priority</Label>
+                <Select value={form.priority} onValueChange={(v: any) => setForm({ ...form, priority: v })}>
+                  <SelectTrigger className="bg-white/5 border-white/10 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-900 border-white/10 text-white">
+                    <SelectItem value="low">low</SelectItem>
+                    <SelectItem value="medium">medium</SelectItem>
+                    <SelectItem value="high">high</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-white/80">Status</Label>
+                <Select value={form.status} onValueChange={(v: any) => setForm({ ...form, status: v })}>
+                  <SelectTrigger className="bg-white/5 border-white/10 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-900 border-white/10 text-white">
+                    <SelectItem value="todo">To Do</SelectItem>
+                    <SelectItem value="in_progress">In Progress</SelectItem>
+                    <SelectItem value="review">Review</SelectItem>
+                    <SelectItem value="completed">Completed</SelectItem>
+                    <SelectItem value="cancelled">Cancelled</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-white/80">Due date</Label>
+                <Input
+                  type="date"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.due_date}
+                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label className="text-white/80">Due time</Label>
+                <Input
+                  type="time"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.due_time}
+                  onChange={(e) => setForm({ ...form, due_time: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div>
+                <Label className="text-white/80">Estimated hours</Label>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.estimated_hours}
+                  onChange={(e) => setForm({ ...form, estimated_hours: Number.parseFloat(e.target.value) || 0 })}
+                />
+              </div>
+              <div>
+                <Label className="text-white/80">Actual hours</Label>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.actual_hours}
+                  onChange={(e) => setForm({ ...form, actual_hours: Number.parseFloat(e.target.value) || 0 })}
+                />
+              </div>
+              <div>
+                <Label className="text-white/80">Assigned to</Label>
+                <Input
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.assigned_to}
+                  onChange={(e) => setForm({ ...form, assigned_to: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label className="text-white/80">Project</Label>
+                <Input
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.project}
+                  onChange={(e) => setForm({ ...form, project: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <Label className="text-white/80">Location</Label>
+                <Input
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label className="text-white/80">Reminder date</Label>
+                <Input
+                  type="date"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.reminder_date}
+                  onChange={(e) => setForm({ ...form, reminder_date: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label className="text-white/80">Reminder time</Label>
+                <Input
+                  type="time"
+                  className="bg-white/5 border-white/10 text-white"
+                  value={form.reminder_time}
+                  onChange={(e) => setForm({ ...form, reminder_time: e.target.value })}
+                />
+              </div>
+            </div>
+
+            {/* Tags + Attachments + Subtasks */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <Label className="text-white/80">Tags</Label>
+                <div className="flex gap-2 mt-2 flex-wrap">
+                  {form.tags.map((t) => (
+                    <Badge key={t} className="bg-blue-500/15 text-blue-300 border-blue-500/30">
+                      {t}
                     </Badge>
                   ))}
                 </div>
-                <div className="flex space-x-2">
+                <div className="flex gap-2 mt-2">
                   <Input
-                    placeholder="Add a tag"
+                    className="bg-white/5 border-white/10 text-white"
+                    placeholder="Add tag"
                     value={newTag}
                     onChange={(e) => setNewTag(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addTag())}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        if (newTag.trim()) {
+                          setForm({ ...form, tags: [...form.tags, newTag.trim()] })
+                          setNewTag("")
+                        }
+                      }
+                    }}
                   />
-                  <Button type="button" onClick={addTag} className="bg-white/10 hover:bg-white/20 text-white">
+                  <Button
+                    type="button"
+                    className="bg-white/10 text-white"
+                    onClick={() => {
+                      if (newTag.trim()) {
+                        setForm({ ...form, tags: [...form.tags, newTag.trim()] })
+                        setNewTag("")
+                      }
+                    }}
+                  >
                     <Tag className="w-4 h-4" />
                   </Button>
                 </div>
               </div>
 
-              {/* Subtasks */}
-              <div className="space-y-2">
-                <Label className="text-white">Subtasks</Label>
-                <div className="space-y-2">
-                  {formData.subtasks.map((subtask) => (
-                    <div key={subtask.id} className="flex items-center space-x-2">
-                      <Checkbox
-                        checked={subtask.completed}
-                        onCheckedChange={() => toggleSubtask(subtask.id)}
-                        className="border-white/30"
-                      />
-                      <span className={`flex-1 text-white ${subtask.completed ? "line-through opacity-60" : ""}`}>
-                        {subtask.title}
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => removeSubtask(subtask.id)}
-                        className="bg-red-500/20 hover:bg-red-500/30 text-red-400 p-1"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </Button>
-                    </div>
+              <div>
+                <Label className="text-white/80">Attachments (URLs)</Label>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {form.attachments.map((a) => (
+                    <Badge key={a} className="bg-white/10 text-white/80 border-white/20">
+                      {a}
+                    </Badge>
                   ))}
                 </div>
-                <div className="flex space-x-2">
+                <div className="flex gap-2 mt-2">
                   <Input
-                    placeholder="Add a subtask"
-                    value={newSubtask}
-                    onChange={(e) => setNewSubtask(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSubtask())}
-                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                    className="bg-white/5 border-white/10 text-white"
+                    placeholder="https://…"
+                    value={newAttachment}
+                    onChange={(e) => setNewAttachment(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        if (newAttachment.trim()) {
+                          setForm({ ...form, attachments: [...form.attachments, newAttachment.trim()] })
+                          setNewAttachment("")
+                        }
+                      }
+                    }}
                   />
-                  <Button type="button" onClick={addSubtask} className="bg-white/10 hover:bg-white/20 text-white">
-                    <Plus className="w-4 h-4" />
+                  <Button
+                    className="bg-white/10 text-white"
+                    onClick={() => {
+                      if (newAttachment.trim()) {
+                        setForm({ ...form, attachments: [...form.attachments, newAttachment.trim()] })
+                        setNewAttachment("")
+                      }
+                    }}
+                  >
+                    <Paperclip className="w-4 h-4" />
                   </Button>
                 </div>
               </div>
 
-              {/* Recurring */}
-              <div className="space-y-4">
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    checked={formData.recurring}
-                    onCheckedChange={(checked) => setFormData({ ...formData, recurring: !!checked })}
-                    className="border-white/30"
-                  />
-                  <Label className="text-white">Recurring Task</Label>
-                </div>
-                {formData.recurring && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label className="text-white">Pattern</Label>
-                      <Select
-                        value={formData.recurring_pattern}
-                        onValueChange={(value: any) => setFormData({ ...formData, recurring_pattern: value })}
-                      >
-                        <SelectTrigger className="bg-white/5 border-white/20 text-white">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="bg-slate-800 border-white/20">
-                          <SelectItem value="daily" className="text-white hover:bg-white/10">
-                            Daily
-                          </SelectItem>
-                          <SelectItem value="weekly" className="text-white hover:bg-white/10">
-                            Weekly
-                          </SelectItem>
-                          <SelectItem value="monthly" className="text-white hover:bg-white/10">
-                            Monthly
-                          </SelectItem>
-                          <SelectItem value="yearly" className="text-white hover:bg-white/10">
-                            Yearly
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label className="text-white">Interval</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={formData.recurring_interval}
-                        onChange={(e) => setFormData({ ...formData, recurring_interval: Number.parseInt(e.target.value) || 1 })}
-                        className="bg-white/5 border-white/20 text-white"
+              <div>
+                <Label className="text-white/80">Subtasks</Label>
+                <div className="space-y-2 mt-2 max-h-40 overflow-auto pr-1">
+                  {form.subtasks.map((st) => (
+                    <div key={st.id} className="flex items-center gap-2">
+                      <Checkbox
+                        checked={st.completed}
+                        onCheckedChange={() =>
+                          setForm({
+                            ...form,
+                            subtasks: form.subtasks.map((s) => (s.id === st.id ? { ...s, completed: !s.completed } : s)),
+                          })
+                        }
                       />
+                      <span className={`text-white/90 ${st.completed ? "line-through opacity-60" : ""}`}>{st.title}</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-300"
+                        onClick={() => setForm({ ...form, subtasks: form.subtasks.filter((s) => s.id !== st.id) })}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
                     </div>
+                  ))}
+                </div>
+                <div className="flex gap-2 mt-2">
+                  <Input
+                    className="bg-white/5 border-white/10 text-white"
+                    placeholder="Add subtask"
+                    value={newSubtask}
+                    onChange={(e) => setNewSubtask(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        if (newSubtask.trim()) {
+                          setForm({
+                            ...form,
+                            subtasks: [
+                              ...form.subtasks,
+                              { id: crypto.randomUUID(), title: newSubtask.trim(), completed: false, created_at: new Date().toISOString() },
+                            ],
+                          })
+                          setNewSubtask("")
+                        }
+                      }
+                    }}
+                  />
+                  <Button
+                    className="bg-white/10 text-white"
+                    onClick={() => {
+                      if (newSubtask.trim()) {
+                        setForm({
+                          ...form,
+                          subtasks: [
+                            ...form.subtasks,
+                            { id: crypto.randomUUID(), title: newSubtask.trim(), completed: false, created_at: new Date().toISOString() },
+                          ],
+                        })
+                        setNewSubtask("")
+                      }
+                    }}
+                  >
+                    Add
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Recurring */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Checkbox checked={form.recurring} onCheckedChange={(v) => setForm({ ...form, recurring: !!v })} />
+                <Label className="text-white/80">Recurring task</Label>
+              </div>
+              {form.recurring && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <Label className="text-white/80">Pattern</Label>
+                    <Select value={form.recurring_pattern} onValueChange={(v: any) => setForm({ ...form, recurring_pattern: v })}>
+                      <SelectTrigger className="bg-white/5 border-white/10 text-white">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="bg-slate-900 border-white/10 text-white">
+                        <SelectItem value="daily">daily</SelectItem>
+                        <SelectItem value="weekly">weekly</SelectItem>
+                        <SelectItem value="monthly">monthly</SelectItem>
+                        <SelectItem value="yearly">yearly</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
-                )}
-              </div>
+                  <div>
+                    <Label className="text-white/80">Interval</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      className="bg-white/5 border-white/10 text-white"
+                      value={form.recurring_interval}
+                      onChange={(e) => setForm({ ...form, recurring_interval: Number.parseInt(e.target.value) || 1 })}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
 
-              <div className="space-y-2">
-                <Label className="text-white">Notes</Label>
-                <Textarea
-                  placeholder="Additional notes..."
-                  value={formData.notes}
-                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                  rows={3}
-                />
-              </div>
+            <div>
+              <Label className="text-white/80">Notes</Label>
+              <Input
+                className="bg-white/5 border-white/10 text-white"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
+            </div>
 
-              <div className="flex space-x-4">
-                <Button
-                  onClick={addOrUpdateTask}
-                  disabled={!formData.title.trim()}
-                  className="flex-1 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
-                >
-                  <Save className="w-4 h-4 mr-2" />
-                  {editingTask ? "Update Task" : "Save Task"}
-                </Button>
-                <Button onClick={resetForm} variant="outline" className="border-white/20 text-white hover:bg-white/10 bg-transparent">
-                  Cancel
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                className="text-white/80 hover:bg-white/10"
+                onClick={() => {
+                  setShowAdd(false)
+                  setEditing(null)
+                  resetForm()
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+                onClick={saveTask}
+              >
+                {editing ? "Update Task" : "Save Task"}
+              </Button>
+            </div>
+          </div>
         )}
 
-        {/* Task List */}
-        <div className="space-y-4">
-          {filteredTasks.length === 0 ? (
-            <Card className="bg-white/5 backdrop-blur-md border border-white/10">
-              <CardContent className="p-12 text-center">
-                <Target className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-white mb-2">No tasks found</h3>
-                <p className="text-gray-400 mb-4">
-                  {filter === "all"
-                    ? "Add your first task to get started!"
-                    : filter === "completed"
-                    ? "No completed tasks yet."
-                    : "No pending tasks. Great job!"}
-                </p>
-                <Button
-                  onClick={() => setShowAddForm(true)}
-                  className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
-                >
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Your First Task
-                </Button>
-              </CardContent>
-            </Card>
-          ) : (
-            filteredTasks.map((task) => {
-              const priorityData = getPriorityData(task.priority)
-              const statusData = getStatusData(task.status)
-              const PriorityIcon = priorityData.icon
+        {/* Cards grid */}
+        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {!isLoading &&
+            filtered.map((task: Task) => {
+              const subDone = (task.subtasks || []).filter((s) => s.completed).length
+              const subTotal = (task.subtasks || []).length
+              const progress = task.completed
+                ? 100
+                : subTotal
+                ? Math.round((subDone / subTotal) * 100)
+                : task.completion_percentage || 0
 
               return (
                 <Card
                   key={task.id}
-                  className={`bg-white/5 backdrop-blur-md border border-white/10 hover:bg-white/10 transition-all duration-300 ${
-                    task.completed
-                      ? "opacity-75"
-                      : isOverdue(task.due_date, task.completed, task.due_time)
-                      ? "border-red-500/50 bg-red-500/5"
-                      : ""
-                  }`}
+                  className="bg-white/5 backdrop-blur-md border border-white/10 hover:bg-white/10 transition-all duration-300"
                 >
-                  <CardContent className="p-6">
-                    <div className="flex items-start gap-4">
-                      <Checkbox
-                        checked={task.completed}
-                        onCheckedChange={() => toggleTask(task.id)}
-                        className="mt-1 border-white/30 data-[state=checked]:bg-green-500 data-[state=checked]:border-green-500"
-                      />
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <div className="flex items-center space-x-2 mb-1">
-                              <h3 className={`font-semibold text-lg ${task.completed ? "line-through text-gray-400" : "text-white"}`}>
-                                {task.title}
-                              </h3>
-                              {task.project && (
-                                <Badge className="bg-purple-500/20 text-purple-400 border-purple-500/30 text-xs">
-                                  {task.project}
-                                </Badge>
-                              )}
-                            </div>
-
-                            {task.description && (
-                              <p className={`text-sm mb-3 ${task.completed ? "text-gray-500" : "text-gray-300"}`}>
-                                {task.description}
-                              </p>
-                            )}
-
-                            {/* Subtasks Progress */}
-                            {task.subtasks && task.subtasks.length > 0 && (
-                              <div className="mb-3">
-                                <div className="flex items-center space-x-2 text-sm text-gray-400">
-                                  <CheckCircle2 className="w-4 h-4" />
-                                  <span>
-                                    {task.subtasks.filter((st) => st.completed).length} / {task.subtasks.length} subtasks
-                                  </span>
-                                </div>
-                                <Progress
-                                  value={(task.subtasks.filter((st) => st.completed).length / task.subtasks.length) * 100}
-                                  className="h-1 mt-1"
-                                />
-                              </div>
-                            )}
-
-                            <div className="flex items-center gap-4 mt-3 text-sm flex-wrap">
-                              {task.due_date && (
-                                <div className="flex items-center gap-1">
-                                  <Calendar className="w-4 h-4" />
-                                  <span
-                                    className={
-                                      isOverdue(task.due_date, task.completed, task.due_time)
-                                        ? "text-red-400 font-medium"
-                                        : "text-gray-400"
-                                    }
-                                  >
-                                    {new Date(`${task.due_date}T${task.due_time || "00:00"}:00`).toLocaleString()}
-                                  </span>
-                                  {isOverdue(task.due_date, task.completed, task.due_time) && (
-                                    <Badge className="bg-red-500/20 text-red-400 border-red-500/30 ml-1">Overdue</Badge>
-                                  )}
-                                </div>
-                              )}
-
-                              <div className="flex items-center gap-1">
-                                <PriorityIcon className="w-4 h-4" />
-                                <Badge className={priorityData.color}>{priorityData.label}</Badge>
-                              </div>
-
-                              <Badge className={statusData.color}>{statusData.label}</Badge>
-
-                              {task.category && (
-                                <Badge className="bg-blue-500/20 text-blue-400 border-blue-500/30">{task.category}</Badge>
-                              )}
-
-                              {task.estimated_hours > 0 && (
-                                <div className="flex items-center gap-1 text-gray-400">
-                                  <Clock className="w-4 h-4" />
-                                  <span>{task.estimated_hours}h</span>
-                                </div>
-                              )}
-
-                              {task.assigned_to && (
-                                <div className="flex items-center gap-1 text-gray-400">
-                                  <User className="w-4 h-4" />
-                                  <span>{task.assigned_to}</span>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Tags */}
-                            {task.tags && task.tags.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-2">
-                                {task.tags.map((tag) => (
-                                  <Badge key={tag} className="bg-gray-500/20 text-gray-400 border-gray-500/30 text-xs">
-                                    #{tag}
-                                  </Badge>
-                                ))}
-                              </div>
-                            )}
-
-                            {task.notes && (
-                              <div className="mt-3 p-2 bg-white/5 rounded text-sm text-gray-300">
-                                <FileText className="w-4 h-4 inline mr-1" />
-                                {task.notes}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex items-center space-x-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => loadTaskForEdit(task)}
-                              className="text-blue-400 hover:text-blue-300 hover:bg-blue-500/20 p-1"
-                            >
-                              <Edit className="w-4 h-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => deleteTask(task.id)}
-                              className="text-red-400 hover:text-red-300 hover:bg-red-500/20 p-1"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          </div>
-                        </div>
+                  <CardContent className="p-6 space-y-4">
+                    <div className="flex justify-between items-start">
+                      <div className="space-y-1">
+                        <h2 className={`text-lg font-semibold ${task.completed ? "line-through text-gray-400" : "text-white"}`}>
+                          {task.title}
+                        </h2>
+                        {task.project && (
+                          <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30">{task.project}</Badge>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        {task.completed ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => toggleComplete(task, false)}
+                            className="text-yellow-300 hover:bg-yellow-500/20"
+                            title="Undo complete"
+                          >
+                            <Undo2 className="w-4 h-4" />
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => toggleComplete(task, true)}
+                            className="text-green-300 hover:bg-green-500/20"
+                            title="Mark complete"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-blue-300 hover:bg-blue-500/20"
+                          onClick={() => startEdit(task)}
+                          title="Edit"
+                        >
+                          <Edit className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => deleteTask(task)}
+                          className="text-red-300 hover:bg-red-500/20"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
                       </div>
                     </div>
+
+                    {task.description && <p className="text-sm text-gray-300">{task.description}</p>}
+
+                    {/* badges row */}
+                    <div className="flex flex-wrap gap-2">
+                      {task.category && (
+                        <Badge className="bg-blue-500/15 text-blue-300 border-blue-500/30">{task.category}</Badge>
+                      )}
+                      <Badge className={priorityBadge(task.priority)}>{task.priority}</Badge>
+                      <Badge className={statusBadge(task.status)}>{task.status}</Badge>
+                      {task.assigned_to && (
+                        <Badge className="bg-white/10 text-white/80 border-white/20">
+                          <User className="w-3 h-3 mr-1" />
+                          {task.assigned_to}
+                        </Badge>
+                      )}
+                      {task.location && (
+                        <Badge className="bg-white/10 text-white/80 border-white/20">
+                          <MapPin className="w-3 h-3 mr-1" />
+                          {task.location}
+                        </Badge>
+                      )}
+                      {task.recurring && (
+                        <Badge className="bg-pink-500/15 text-pink-300 border-pink-500/30">
+                          <Repeat className="w-3 h-3 mr-1" />
+                          {task.recurring_pattern}/{task.recurring_interval}
+                        </Badge>
+                      )}
+                    </div>
+
+                    {/* details grid */}
+                    <div className="grid grid-cols-2 gap-3 text-sm text-gray-300">
+                      <div className="flex items-center gap-2">
+                        <Calendar className="w-4 h-4" />{" "}
+                        {task.due_date ? new Date(`${task.due_date}T${task.due_time || "00:00"}:00`).toLocaleString() : "No due"}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4" /> {task.estimated_hours ?? 0}h est · {task.actual_hours ?? 0}h actual
+                      </div>
+                      {(task.reminder_date || task.reminder_time) && (
+                        <div className="flex items-center gap-2 col-span-2">
+                          <Bell className="w-4 h-4" /> Reminder: {task.reminder_date || "—"}{" "}
+                          {task.reminder_time ? `@ ${task.reminder_time}` : ""}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Progress */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs text-gray-400">
+                        <span>Progress</span>
+                        <span>{progress}%</span>
+                      </div>
+                      <Progress value={progress} className="h-1.5" />
+                    </div>
+
+                    {/* tags */}
+                    {task.tags && task.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {task.tags.map((t) => (
+                          <Badge key={t} className="bg-gray-500/15 text-gray-200 border-gray-500/30">
+                            #{t}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* subtasks */}
+                    {task.subtasks && task.subtasks.length > 0 && (
+                      <div className="text-sm text-gray-300">
+                        <div className="mb-1">
+                          Subtasks: {subDone} / {subTotal}
+                        </div>
+                        <div className="space-y-1 max-h-32 overflow-auto pr-1">
+                          {task.subtasks.map((st) => (
+                            <div key={st.id} className="flex items-center gap-2">
+                              <Checkbox checked={st.completed} disabled />
+                              <span className={`${st.completed ? "line-through opacity-60" : ""}`}>{st.title}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* attachments */}
+                    {task.attachments && task.attachments.length > 0 && (
+                      <div className="text-sm text-gray-300">
+                        <div className="flex items-center gap-2 mb-1">
+                          <Paperclip className="w-4 h-4" /> Attachments
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {task.attachments.map((a) => (
+                            <Badge key={a} className="bg-white/10 text-white/80 border-white/20">
+                              {a}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* notes */}
+                    {task.notes && (
+                      <div className="text-sm text-gray-200/90 bg-white/5 border border-white/10 rounded-xl p-3">
+                        <FileText className="inline w-4 h-4 mr-2" />
+                        {task.notes}
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               )
-            })
-          )}
+            })}
+
+          {isLoading && <div className="col-span-full text-center text-white/70">Loading…</div>}
+          {!isLoading && filtered.length === 0 && <div className="col-span-full text-center text-white/70">No tasks match your filters.</div>}
         </div>
       </div>
     </div>

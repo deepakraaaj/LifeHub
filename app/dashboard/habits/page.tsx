@@ -4,36 +4,6 @@ import { useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { createClient } from "@supabase/supabase-js"
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""
-
-// Initialize Supabase client
-let supabase = null
-if (SUPABASE_URL && SUPABASE_KEY && !/your-project\.supabase\.co/i.test(SUPABASE_URL)) {
-  try {
-    supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
-  } catch (e) {
-    console.error("Failed to create Supabase client for Habits:", e)
-  }
-} else {
-  console.warn(
-    "Supabase environment variables for Habits are not properly configured. Using local storage fallback.",
-  )
-  if (!SUPABASE_URL) console.warn("NEXT_PUBLIC_SUPABASE_URL is missing for Habits.")
-  if (!SUPABASE_KEY) console.warn("NEXT_PUBLIC_SUPABASE_ANON_KEY is missing for Habits.")
-  if (SUPABASE_URL && /your-project\.supabase\.co/i.test(SUPABASE_URL))
-    console.warn("NEXT_PUBLIC_SUPABASE_URL for Habits is still the placeholder.")
-}
-
-// Helper function to detect RLS/auth errors
-const isSupabaseAuthError = (err: unknown) =>
-  typeof err === "object" &&
-  err !== null &&
-  "message" in err &&
-  typeof (err as any).message === "string" &&
-  ((err as any).message.includes("row-level security") ||
-    (err as any).message.includes("permission denied") ||
-    (err as any).message.includes("auth"))
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -54,9 +24,45 @@ import {
   Award,
   Clock,
   Repeat,
+  Info,
 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+
+// ----- Supabase env + client --------------------------------------------------
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""
+const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""
+
+let supabase: ReturnType<typeof createClient> | null = null
+if (SUPABASE_URL && SUPABASE_KEY && !/your-project\.supabase\.co/i.test(SUPABASE_URL)) {
+  try {
+    supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
+  } catch (e) {
+    console.error("Failed to create Supabase client for Habits:", e)
+  }
+} else {
+  console.warn("Supabase env for Habits not configured. Using local fallback.")
+}
+
+// Helper to detect RLS/auth errors
+const isSupabaseAuthError = (err: unknown) =>
+  typeof err === "object" &&
+  err !== null &&
+  "message" in err &&
+  typeof (err as any).message === "string" &&
+  ((err as any).message.includes("row-level security") ||
+    (err as any).message.includes("permission denied") ||
+    (err as any).message.includes("auth"))
+
+// ----- Types ------------------------------------------------------------------
+interface HabitCompletion {
+  id: string
+  habit_id: string
+  date: string
+  completed: boolean
+  notes?: string
+  created_at: string
+}
 
 interface Habit {
   id: string
@@ -70,82 +76,101 @@ interface Habit {
   best_streak: number
   total_completions: number
   difficulty: "easy" | "medium" | "hard"
-  reminder_time?: string | null
+  reminder_time?: string | null // UI: "HH:MM"
   notes: string | null
   color: string
   is_active: boolean
   created_at: string
   updated_at: string
-  completions: HabitCompletion[]
+  completions: HabitCompletion[] // UI-only (local)
+  __source?: "supabase" | "local" // UI indicator
 }
 
-interface HabitCompletion {
-  id: string
-  habit_id: string
-  date: string
-  completed: boolean
-  notes?: string
-  created_at: string
-}
-
-// Helper to convert empty values to null for DB
-const toNull = <T extends string | number | undefined | null>(v: T) => 
-  v === "" || v === undefined ? null : v
-
-// Build a DB-safe payload from form data
-const makeDbPayload = (userId: string | null, form: {
+// DB payload, aligned with your schema (no UI-only fields)
+interface DbHabitPayload {
+  id?: string
+  user_id: string | null
   name: string
-  description: string
-  category: Habit["category"]
-  frequency: Habit["frequency"]
-  target_count: number
-  difficulty: Habit["difficulty"]
-  reminder_time: string
-  notes: string
-  color: string
-}) => ({
+  description: string | null
+  category: Habit["category"] | null
+  frequency: Habit["frequency"] | null
+  target_count: number | null
+  current_streak?: number | null
+  best_streak?: number | null
+  total_completions?: number | null
+  difficulty: Habit["difficulty"] | null
+  reminder_time: string | null // HH:MM:SS
+  notes: string | null
+  color: string | null
+  is_active?: boolean | null
+  created_at?: string
+  updated_at?: string
+}
+
+// ----- Helpers ----------------------------------------------------------------
+const toNull = <T extends string | number | undefined | null>(v: T) => (v === "" || v === undefined ? null : v)
+const normalizeTime = (t?: string | null) =>
+  t && t.trim() !== "" ? (t.length === 5 ? `${t}:00` : t) : null // ensure HH:MM:SS for DB
+const timeToHHMM = (dbTime?: string | null) => (dbTime ? dbTime.slice(0, 5) : "")
+
+const makeDbPayload = (
+  userId: string | null,
+  form: {
+    name: string
+    description: string
+    category: Habit["category"]
+    frequency: Habit["frequency"]
+    target_count: number
+    difficulty: Habit["difficulty"]
+    reminder_time: string
+    notes: string
+    color: string
+  },
+  extra?: Partial<DbHabitPayload>
+): DbHabitPayload => ({
   user_id: userId,
   name: form.name.trim(),
-  description: form.description.trim(),
+  description: toNull(form.description?.trim()) as string | null,
   category: form.category,
   frequency: form.frequency,
   target_count: Math.max(1, form.target_count),
   difficulty: form.difficulty,
-  reminder_time: toNull(form.reminder_time),
-  notes: toNull(form.notes?.trim()),
+  reminder_time: normalizeTime(form.reminder_time),
+  notes: toNull(form.notes?.trim()) as string | null,
   color: form.color,
+  ...(extra ?? {}),
 })
 
-const categories = [
-  { value: "health", label: "Health", color: "bg-green-500" },
-  { value: "productivity", label: "Productivity", color: "bg-blue-500" },
-  { value: "personal", label: "Personal", color: "bg-purple-500" },
-  { value: "fitness", label: "Fitness", color: "bg-red-500" },
-  { value: "learning", label: "Learning", color: "bg-yellow-500" },
-  { value: "mindfulness", label: "Mindfulness", color: "bg-indigo-500" },
-  { value: "social", label: "Social", color: "bg-pink-500" },
-  { value: "other", label: "Other", color: "bg-gray-500" },
-]
+const categoryClassMap: Record<Habit["category"], string> = {
+  health: "bg-green-500/20 text-green-300 border-green-500/30",
+  productivity: "bg-blue-500/20 text-blue-300 border-blue-500/30",
+  personal: "bg-purple-500/20 text-purple-300 border-purple-500/30",
+  fitness: "bg-red-500/20 text-red-300 border-red-500/30",
+  learning: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
+  mindfulness: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
+  social: "bg-pink-500/20 text-pink-300 border-pink-500/30",
+  other: "bg-gray-500/20 text-gray-300 border-gray-500/30",
+}
 
-const colors = [
-  "#ef4444", // red
-  "#f97316", // orange
-  "#eab308", // yellow
-  "#22c55e", // green
-  "#06b6d4", // cyan
-  "#3b82f6", // blue
-  "#8b5cf6", // violet
-  "#ec4899", // pink
-]
+const colors = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899"]
 
+// ----- Component --------------------------------------------------------------
 export default function HabitsPage() {
   const [habits, setHabits] = useState<Habit[]>([])
   const [showAddForm, setShowAddForm] = useState(false)
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [user, setUser] = useState<any>(null)
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0])
+  const [supaUserId, setSupaUserId] = useState<string | null>(null) // <-- Supabase session user id
   const router = useRouter()
+
+  // Toasts
+  const [toast, setToast] = useState<{ message: string; tone?: "success" | "warning" | "error" | "info" } | null>(null)
+  const showToast = (message: string, tone: "success" | "warning" | "error" | "info" = "info") => {
+    setToast({ message, tone })
+    window.clearTimeout((showToast as any)._t)
+    ;(showToast as any)._t = window.setTimeout(() => setToast(null), 2200)
+  }
 
   // Form fields
   const [formData, setFormData] = useState<{
@@ -178,16 +203,103 @@ export default function HabitsPage() {
     }
     const parsedUser = JSON.parse(userData)
     setUser(parsedUser)
-    loadHabits(parsedUser.id)
+
+    // fetch Supabase authed user id (must exist for RLS to allow inserts)
+    ;(async () => {
+      if (supabase) {
+        try {
+          const { data, error } = await supabase.auth.getUser()
+          if (error) {
+            console.warn("getUser error:", error)
+          }
+          setSupaUserId(data?.user?.id ?? null)
+        } catch (e) {
+          console.warn("getUser threw:", e)
+          setSupaUserId(null)
+        }
+      }
+      loadHabits(parsedUser.id, supaUserId) // first render: supaUserId might still be null; load will attempt local, then Supabase on effect below
+    })()
   }, [router])
 
-  const loadHabits = async (userId: string) => {
+  // When session changes (or once supaUserId resolved), re-load from Supabase
+  useEffect(() => {
+    if (user?.id) {
+      loadHabits(user.id, supaUserId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supaUserId])
+
+  // Load habits: Supabase first (only if supaUserId present), then overlay local-only fields (completions), include local-only habits
+  const loadHabits = async (localUserId: string, supaId: string | null) => {
     try {
-      const localHabits = JSON.parse(localStorage.getItem(`lifehub_habits_${userId}`) || "[]")
-      setHabits(localHabits)
+      let dbHabits: Habit[] = []
+      if (supabase && supaId) {
+        try {
+          const { data, error } = await supabase
+            .from("habits")
+            .select("*")
+            .eq("user_id", supaId) // IMPORTANT: use the authed user id
+            .order("updated_at", { ascending: false })
+
+          if (error) throw error
+
+          if (data) {
+            dbHabits = data.map((row: any) => ({
+              id: row.id,
+              user_id: row.user_id,
+              name: row.name,
+              description: row.description ?? "",
+              category: (row.category ?? "other") as Habit["category"],
+              frequency: (row.frequency ?? "daily") as Habit["frequency"],
+              target_count: row.target_count ?? 1,
+              current_streak: row.current_streak ?? 0,
+              best_streak: row.best_streak ?? 0,
+              total_completions: row.total_completions ?? 0,
+              difficulty: (row.difficulty ?? "medium") as Habit["difficulty"],
+              reminder_time: timeToHHMM(row.reminder_time),
+              notes: row.notes ?? "",
+              color: row.color ?? "#3b82f6",
+              is_active: row.is_active ?? true,
+              created_at: row.created_at ?? new Date().toISOString(),
+              updated_at: row.updated_at ?? new Date().toISOString(),
+              completions: [], // overlay from local if exists
+              __source: "supabase",
+            }))
+          }
+        } catch (err) {
+          console.warn("Supabase loadHabits failed, using local", err)
+        }
+      } else if (supabase && !supaId) {
+        showToast("No Supabase session; loading local", "warning")
+      }
+
+      const localHabits = (JSON.parse(localStorage.getItem(`lifehub_habits_${localUserId}`) || "[]") as Habit[]).map(
+        (h) => ({
+          ...h,
+          __source: "local" as const,
+        })
+      )
+
+      // Overlay local-only "completions" on DB habits; include local-only habits
+      const overlayed = dbHabits.map((h) => {
+        const local = localHabits.find((l) => l.id === h.id)
+        return local ? { ...h, completions: local.completions ?? [] } : { ...h, completions: [] }
+      })
+      const localOnly = localHabits.filter((l) => !dbHabits.some((d) => d.id === l.id))
+      const merged = [...overlayed, ...localOnly]
+
+      setHabits(merged)
+      showToast(
+        supabase && supaId
+          ? `Loaded ${overlayed.length} from Supabase, ${localOnly.length} from local`
+          : `Loaded ${merged.length} from local (offline)`,
+        supabase && supaId ? "info" : "warning"
+      )
     } catch (error) {
       console.error("Error loading habits:", error)
       setHabits([])
+      showToast("Failed to load habits", "error")
     } finally {
       setIsLoading(false)
     }
@@ -211,49 +323,143 @@ export default function HabitsPage() {
 
   const addOrUpdateHabit = async () => {
     if (!formData.name.trim() || !user) return
+    const nowIso = new Date().toISOString()
 
-    const habitData: Habit = {
-      id: editingHabit?.id || crypto.randomUUID(),
-      ...makeDbPayload(user.id, formData),
-      current_streak: editingHabit?.current_streak || 0,
-      best_streak: editingHabit?.best_streak || 0,
-      total_completions: editingHabit?.total_completions || 0,
-      is_active: true,
-      created_at: editingHabit?.created_at || new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      completions: editingHabit?.completions || [],
-    }
+    // Always prefer the Supabase session user id for DB writes (RLS)
+    const userIdForDb = supaUserId ?? null
 
-    try {
-      let updatedHabits
-      if (editingHabit) {
-        updatedHabits = habits.map((h) => (h.id === editingHabit.id ? habitData : h))
-      } else {
-        updatedHabits = [habitData, ...habits]
+    if (editingHabit) {
+      // Update
+      let updatedHabit: Habit = {
+        ...editingHabit,
+        ...formData,
+        reminder_time: formData.reminder_time || "",
+        updated_at: nowIso,
       }
 
-      setHabits(updatedHabits)
-      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(updatedHabits))
+      let savedToSupabase = false
+      if (supabase && userIdForDb) {
+        try {
+          const payload = makeDbPayload(userIdForDb, formData, { updated_at: nowIso }) as unknown as Record<string, unknown>
+          const { data, error } = await supabase
+            .from("habits")
+            .update(payload)
+            .eq("id", editingHabit.id)
+            .eq("user_id", userIdForDb)
+            .select()
+            .single()
 
+          if (error) throw error
+          if (data) {
+            savedToSupabase = true
+            updatedHabit = {
+              ...updatedHabit,
+              id: String(data.id),
+              user_id: data.user_id as string | null,
+              reminder_time: timeToHHMM(data.reminder_time as string | null),
+              created_at: typeof data.created_at === "string" ? data.created_at : editingHabit.created_at,
+              updated_at: typeof data.updated_at === "string" ? data.updated_at : nowIso,
+              __source: "supabase",
+            }
+          }
+        } catch (err) {
+          console.warn("Supabase update habit failed; falling back to local.", err)
+          if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; saved locally", "warning")
+        }
+      } else if (supabase && !userIdForDb) {
+        showToast("No Supabase session; saved locally", "warning")
+      }
+
+      const next = habits.map((h) => (h.id === editingHabit.id ? updatedHabit : h))
+      setHabits(next)
+      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(next))
+      showToast(savedToSupabase ? "Habit updated in Supabase" : "Habit updated locally", savedToSupabase ? "success" : "warning")
       resetForm()
+    } else {
+      // Create
+      let newHabit: Habit = {
+        id: crypto.randomUUID(),
+        user_id: userIdForDb, // may be null if no session; remains local-only
+        name: formData.name,
+        description: formData.description,
+        category: formData.category,
+        frequency: formData.frequency,
+        target_count: Math.max(1, formData.target_count),
+        current_streak: 0,
+        best_streak: 0,
+        total_completions: 0,
+        difficulty: formData.difficulty,
+        reminder_time: formData.reminder_time || "",
+        notes: formData.notes,
+        color: formData.color,
+        is_active: true,
+        created_at: nowIso,
+        updated_at: nowIso,
+        completions: [],
+        __source: userIdForDb ? "supabase" : "local",
+      }
+
+      let savedToSupabase = false
+      if (supabase && userIdForDb) {
+        try {
+          const payload = makeDbPayload(userIdForDb, formData, { created_at: nowIso, updated_at: nowIso }) as unknown as Record<string, unknown>
+          const { data, error } = await supabase.from("habits").insert([payload]).select().single()
+          if (error) throw error
+          if (data) {
+            savedToSupabase = true
+            newHabit = {
+              ...newHabit,
+              id: String(data.id),
+              user_id: data.user_id as string | null,
+              reminder_time: timeToHHMM(data.reminder_time as string | null),
+              created_at: typeof data.created_at === "string" ? data.created_at : nowIso,
+              updated_at: typeof data.updated_at === "string" ? data.updated_at : nowIso,
+              __source: "supabase",
+            }
+          }
+        } catch (err) {
+          console.warn("Supabase create habit failed; saving locally.", err)
+          if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; saved locally", "warning")
+        }
+      } else if (supabase && !userIdForDb) {
+        showToast("No Supabase session; saved locally", "warning")
+      }
+
+      const next = [newHabit, ...habits]
+      setHabits(next)
+      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(next))
+      showToast(savedToSupabase ? "Habit saved to Supabase" : "Habit saved locally", savedToSupabase ? "success" : "warning")
 
       // Award points for creating habit
-      if (!editingHabit) {
-        const updatedUser = { ...user, lifePoints: user.lifePoints + 25 }
-        localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
-      }
-    } catch (error) {
-      console.error("Error saving habit:", error)
+      const updatedUser = { ...user, lifePoints: (user.lifePoints ?? 0) + 25 }
+      localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
+
+      resetForm()
     }
   }
 
   const deleteHabit = async (habitId: string) => {
     try {
-      const updatedHabits = habits.filter((h) => h.id !== habitId)
-      setHabits(updatedHabits)
-      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(updatedHabits))
+      let deletedInSupabase = false
+      if (supabase && supaUserId) {
+        try {
+          const { error } = await supabase.from("habits").delete().eq("id", habitId).eq("user_id", supaUserId)
+          if (error) throw error
+          deletedInSupabase = true
+        } catch (err) {
+          console.warn("Supabase delete habit failed; deleting locally.", err)
+          if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; deleted locally", "warning")
+        }
+      } else if (supabase && !supaUserId) {
+        showToast("No Supabase session; deleted locally", "warning")
+      }
+      const next = habits.filter((h) => h.id !== habitId)
+      setHabits(next)
+      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(next))
+      showToast(deletedInSupabase ? "Deleted from Supabase" : "Deleted locally", deletedInSupabase ? "success" : "warning")
     } catch (error) {
       console.error("Error deleting habit:", error)
+      showToast("Failed to delete habit", "error")
     }
   }
 
@@ -271,80 +477,71 @@ export default function HabitsPage() {
       color: habit.color,
     })
     setShowAddForm(true)
+    showToast(habit.__source === "supabase" ? "Editing Supabase habit" : "Editing local habit", "info")
   }
 
+  // Toggle completion: UI/local only (no completions table provided in schema)
   const toggleHabitCompletion = async (habitId: string, date: string) => {
     try {
-      const updatedHabits = habits.map((habit) => {
-        if (habit.id === habitId) {
-          const existingCompletion = habit.completions.find((c) => c.date === date)
-          let updatedCompletions
-
-          if (existingCompletion) {
-            // Toggle existing completion
-            updatedCompletions = habit.completions.map((c) => (c.date === date ? { ...c, completed: !c.completed } : c))
-          } else {
-            // Add new completion
-            const newCompletion: HabitCompletion = {
-              id: crypto.randomUUID(),
-              habit_id: habitId,
-              date: date,
-              completed: true,
-              created_at: new Date().toISOString(),
-            }
-            updatedCompletions = [...habit.completions, newCompletion]
+      const next = habits.map((habit) => {
+        if (habit.id !== habitId) return habit
+        const existing = habit.completions.find((c) => c.date === date)
+        let completions: HabitCompletion[]
+        if (existing) {
+          completions = habit.completions.map((c) => (c.date === date ? { ...c, completed: !c.completed } : c))
+        } else {
+          const newC: HabitCompletion = {
+            id: crypto.randomUUID(),
+            habit_id: habitId,
+            date,
+            completed: true,
+            created_at: new Date().toISOString(),
           }
-
-          // Calculate streak
-          const sortedCompletions = updatedCompletions
-            .filter((c) => c.completed)
-            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-
-          let currentStreak = 0
-          const today = new Date()
-          for (let i = 0; i < sortedCompletions.length; i++) {
-            const completionDate = new Date(sortedCompletions[i].date)
-            const daysDiff = Math.floor((today.getTime() - completionDate.getTime()) / (1000 * 60 * 60 * 24))
-            if (daysDiff === i) {
-              currentStreak++
-            } else {
-              break
-            }
-          }
-
-          const totalCompletions = updatedCompletions.filter((c) => c.completed).length
-          const bestStreak = Math.max(habit.best_streak, currentStreak)
-
-          return {
-            ...habit,
-            completions: updatedCompletions,
-            current_streak: currentStreak,
-            best_streak: bestStreak,
-            total_completions: totalCompletions,
-            updated_at: new Date().toISOString(),
-          }
+          completions = [...habit.completions, newC]
         }
-        return habit
+
+        // recompute streak (simple consecutive days logic)
+        const sorted = completions
+          .filter((c) => c.completed)
+          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+
+        let currentStreak = 0
+        const today = new Date()
+        for (let i = 0; i < sorted.length; i++) {
+          const d = new Date(sorted[i].date)
+          const daysDiff = Math.floor((today.getTime() - d.getTime()) / (1000 * 60 * 60 * 24))
+          if (daysDiff === i) currentStreak++
+          else break
+        }
+
+        const totalCompletions = completions.filter((c) => c.completed).length
+        const bestStreak = Math.max(habit.best_streak, currentStreak)
+
+        return {
+          ...habit,
+          completions,
+          current_streak: currentStreak,
+          best_streak: bestStreak,
+          total_completions: totalCompletions,
+          updated_at: new Date().toISOString(),
+        }
       })
 
-      setHabits(updatedHabits)
-      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(updatedHabits))
+      setHabits(next)
+      localStorage.setItem(`lifehub_habits_${user.id}`, JSON.stringify(next))
 
       // Award points for completing habit
-      const updatedUser = { ...user, lifePoints: user.lifePoints + 5 }
+      const updatedUser = { ...user, lifePoints: (user.lifePoints ?? 0) + 5 }
       localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
+      showToast("Completion saved locally", "info")
     } catch (error) {
       console.error("Error toggling habit completion:", error)
+      showToast("Failed to toggle completion", "error")
     }
   }
 
-  const getHabitCompletionForDate = (habit: Habit, date: string) => {
-    return habit.completions.find((c) => c.date === date)?.completed || false
-  }
-
-  const getCategoryColor = (category: string) => {
-    return categories.find((c) => c.value === category)?.color || "bg-gray-500"
-  }
+  const getHabitCompletionForDate = (habit: Habit, date: string) =>
+    habit.completions.find((c) => c.date === date)?.completed || false
 
   const getDifficultyColor = (difficulty: string) => {
     switch (difficulty) {
@@ -360,13 +557,15 @@ export default function HabitsPage() {
   }
 
   const getCompletionRate = (habit: Habit) => {
-    const daysActive = Math.floor((new Date().getTime() - new Date(habit.created_at).getTime()) / (1000 * 60 * 60 * 24))
-    return daysActive > 0 ? Math.round((habit.total_completions / Math.max(daysActive, 1)) * 100) : 0
+    const daysActive = Math.max(
+      1,
+      Math.floor((new Date().getTime() - new Date(habit.created_at).getTime()) / (1000 * 60 * 60 * 24))
+    )
+    return Math.round((habit.total_completions / daysActive) * 100)
   }
 
-  // Generate last 7 days for habit tracking
   const getLast7Days = () => {
-    const days = []
+    const days: string[] = []
     for (let i = 6; i >= 0; i--) {
       const date = new Date()
       date.setDate(date.getDate() - i)
@@ -374,7 +573,6 @@ export default function HabitsPage() {
     }
     return days
   }
-
   const last7Days = getLast7Days()
 
   if (isLoading) {
@@ -418,7 +616,7 @@ export default function HabitsPage() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
         {/* Statistics */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-8">
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardContent className="p-4 text-center">
               <Target className="w-8 h-8 text-blue-400 mx-auto mb-2" />
@@ -455,7 +653,7 @@ export default function HabitsPage() {
         <div className="mb-6">
           <Button
             onClick={() => setShowAddForm(true)}
-            className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+            className="w-full sm:w-auto bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
           >
             <Plus className="w-4 h-4 mr-2" />
             Add Habit
@@ -494,15 +692,14 @@ export default function HabitsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-slate-800 border-white/20">
-                      {categories.map((category) => (
-                        <SelectItem
-                          key={category.value}
-                          value={category.value}
-                          className="text-white hover:bg-white/10"
-                        >
-                          {category.label}
-                        </SelectItem>
-                      ))}
+                      <SelectItem value="health" className="text-white hover:bg-white/10">Health</SelectItem>
+                      <SelectItem value="productivity" className="text-white hover:bg-white/10">Productivity</SelectItem>
+                      <SelectItem value="personal" className="text-white hover:bg-white/10">Personal</SelectItem>
+                      <SelectItem value="fitness" className="text-white hover:bg-white/10">Fitness</SelectItem>
+                      <SelectItem value="learning" className="text-white hover:bg-white/10">Learning</SelectItem>
+                      <SelectItem value="mindfulness" className="text-white hover:bg-white/10">Mindfulness</SelectItem>
+                      <SelectItem value="social" className="text-white hover:bg-white/10">Social</SelectItem>
+                      <SelectItem value="other" className="text-white hover:bg-white/10">Other</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -530,15 +727,9 @@ export default function HabitsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-slate-800 border-white/20">
-                      <SelectItem value="daily" className="text-white hover:bg-white/10">
-                        Daily
-                      </SelectItem>
-                      <SelectItem value="weekly" className="text-white hover:bg-white/10">
-                        Weekly
-                      </SelectItem>
-                      <SelectItem value="monthly" className="text-white hover:bg-white/10">
-                        Monthly
-                      </SelectItem>
+                      <SelectItem value="daily" className="text-white hover:bg-white/10">Daily</SelectItem>
+                      <SelectItem value="weekly" className="text-white hover:bg-white/10">Weekly</SelectItem>
+                      <SelectItem value="monthly" className="text-white hover:bg-white/10">Monthly</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -562,15 +753,9 @@ export default function HabitsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-slate-800 border-white/20">
-                      <SelectItem value="easy" className="text-white hover:bg-white/10">
-                        Easy
-                      </SelectItem>
-                      <SelectItem value="medium" className="text-white hover:bg-white/10">
-                        Medium
-                      </SelectItem>
-                      <SelectItem value="hard" className="text-white hover:bg-white/10">
-                        Hard
-                      </SelectItem>
+                      <SelectItem value="easy" className="text-white hover:bg-white/10">Easy</SelectItem>
+                      <SelectItem value="medium" className="text-white hover:bg-white/10">Medium</SelectItem>
+                      <SelectItem value="hard" className="text-white hover:bg-white/10">Hard</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -598,6 +783,7 @@ export default function HabitsPage() {
                           formData.color === color ? "border-white" : "border-gray-600"
                         }`}
                         style={{ backgroundColor: color }}
+                        aria-label={`Choose color ${color}`}
                       />
                     ))}
                   </div>
@@ -615,7 +801,7 @@ export default function HabitsPage() {
                 />
               </div>
 
-              <div className="flex space-x-4">
+              <div className="flex gap-4 max-sm:flex-col">
                 <Button
                   onClick={addOrUpdateHabit}
                   disabled={!formData.name.trim()}
@@ -624,11 +810,7 @@ export default function HabitsPage() {
                   <Target className="w-4 h-4 mr-2" />
                   {editingHabit ? "Update Habit" : "Create Habit"}
                 </Button>
-                <Button
-                  onClick={resetForm}
-                  variant="outline"
-                  className="border-white/20 text-white hover:bg-white/10 bg-transparent"
-                >
+                <Button onClick={resetForm} variant="outline" className="border-white/20 text-white hover:bg-white/10 bg-transparent">
                   Cancel
                 </Button>
               </div>
@@ -658,13 +840,26 @@ export default function HabitsPage() {
               <Card key={habit.id} className="bg-white/5 backdrop-blur-md border border-white/10">
                 <CardContent className="p-6">
                   <div className="flex items-start justify-between mb-4">
-                    <div className="flex-1">
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center space-x-3 mb-2">
                         <div className="w-4 h-4 rounded-full" style={{ backgroundColor: habit.color }} />
-                        <h3 className="text-xl font-bold text-white">{habit.name}</h3>
+                        <h3 className="text-xl font-bold text-white truncate">{habit.name}</h3>
                         <Badge className={getDifficultyColor(habit.difficulty)}>{habit.difficulty}</Badge>
+                        <Badge
+                          className={
+                            "cursor-default border " +
+                            (habit.__source === "supabase"
+                              ? "bg-green-500/15 text-green-300 border-green-500/30"
+                              : "bg-slate-500/15 text-slate-300 border-slate-500/30")
+                          }
+                          title={habit.__source === "supabase" ? "Stored in Supabase" : "Stored locally"}
+                        >
+                          <Info className="w-3 h-3 mr-1" />
+                          {habit.__source === "supabase" ? "Supabase" : "Local"}
+                        </Badge>
                       </div>
-                      <div className="flex items-center space-x-4 text-gray-400 text-sm mb-3">
+
+                      <div className="flex items-center flex-wrap gap-3 text-gray-400 text-sm mb-3">
                         <div className="flex items-center space-x-1">
                           <Repeat className="w-4 h-4" />
                           <span className="capitalize">{habit.frequency}</span>
@@ -675,7 +870,7 @@ export default function HabitsPage() {
                         </div>
                         <div className="flex items-center space-x-1">
                           <TrendingUp className="w-4 h-4" />
-                          <span>{getCompletionRate(habit)}% completion rate</span>
+                          <span>{getCompletionRate(habit)}% completion</span>
                         </div>
                         {habit.reminder_time && (
                           <div className="flex items-center space-x-1">
@@ -683,13 +878,12 @@ export default function HabitsPage() {
                             <span>{habit.reminder_time}</span>
                           </div>
                         )}
+                        <Badge className={`border ${categoryClassMap[habit.category]}`}>{habit.category}</Badge>
                       </div>
-                      <Badge
-                        className={`${getCategoryColor(habit.category)}/20 text-white border-${getCategoryColor(habit.category)}/30`}
-                      >
-                        {categories.find((c) => c.value === habit.category)?.label}
-                      </Badge>
+
+                      {habit.description && <p className="text-gray-300 mb-4">{habit.description}</p>}
                     </div>
+
                     <div className="flex items-center space-x-2">
                       <Button
                         variant="ghost"
@@ -710,8 +904,6 @@ export default function HabitsPage() {
                     </div>
                   </div>
 
-                  {habit.description && <p className="text-gray-300 mb-4">{habit.description}</p>}
-
                   {/* Progress */}
                   <div className="mb-4">
                     <div className="flex justify-between text-sm text-gray-300 mb-2">
@@ -724,20 +916,20 @@ export default function HabitsPage() {
                   {/* Last 7 Days */}
                   <div className="space-y-2">
                     <Label className="text-white text-sm">Last 7 Days</Label>
-                    <div className="flex space-x-2">
-                      {last7Days.map((date) => {
+                    <div className="flex flex-wrap gap-2">
+                      {getLast7Days().map((date) => {
                         const isCompleted = getHabitCompletionForDate(habit, date)
                         const isToday = date === new Date().toISOString().split("T")[0]
                         return (
                           <button
                             key={date}
                             onClick={() => toggleHabitCompletion(habit.id, date)}
-                            className={`w-8 h-8 rounded-full border-2 flex items-center justify-center text-xs font-medium transition-colors ${
+                            className={`w-9 h-9 rounded-full border-2 flex items-center justify-center text-xs font-medium transition-colors ${
                               isCompleted
                                 ? "bg-green-500 border-green-500 text-white"
                                 : isToday
-                                  ? "border-white/40 text-white hover:bg-white/10"
-                                  : "border-white/20 text-gray-400 hover:bg-white/5"
+                                ? "border-white/40 text-white hover:bg-white/10"
+                                : "border-white/20 text-gray-400 hover:bg-white/5"
                             }`}
                             title={new Date(date).toLocaleDateString()}
                           >
@@ -759,6 +951,26 @@ export default function HabitsPage() {
           )}
         </div>
       </div>
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={
+            "fixed bottom-4 right-4 z-[60] px-4 py-3 rounded-xl shadow-lg border backdrop-blur-md " +
+            (toast.tone === "success"
+              ? "bg-green-500/20 text-green-200 border-green-500/30"
+              : toast.tone === "warning"
+              ? "bg-yellow-500/20 text-yellow-200 border-yellow-500/30"
+              : toast.tone === "error"
+              ? "bg-red-500/20 text-red-200 border-red-500/30"
+              : "bg-white/10 text-white border-white/20")
+          }
+          role="status"
+          aria-live="polite"
+        >
+          {toast.message}
+        </div>
+      )}
     </div>
   )
 }

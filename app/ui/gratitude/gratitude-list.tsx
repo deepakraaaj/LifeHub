@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Trash2, Heart, Calendar, Filter, Sparkles } from "lucide-react"
+import { Trash2, Heart, Calendar, Filter, Bug } from "lucide-react"
 
 interface GratitudeEntry {
   id: string
@@ -64,7 +64,7 @@ export function GratitudeList({ entries, onDelete }: GratitudeListProps) {
           <h3 className="text-xl font-semibold text-gray-900 mb-2">Start Your Gratitude Journey</h3>
           <p className="text-gray-600 mb-4">Take a moment each day to reflect on what you're grateful for.</p>
           <div className="text-sm text-gray-500">
-            <Sparkles className="w-4 h-4 inline mr-1" />
+            <Bug className="w-4 h-4 inline mr-1" />
             Research shows gratitude improves mental health and life satisfaction
           </div>
         </CardContent>

@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Brain, Target, Heart, Sparkles, ArrowRight, Zap } from "lucide-react"
+import { Brain, Target, Heart, Bug, ArrowRight, Zap } from "lucide-react"
 import Link from "next/link"
 
 export default function LandingPage() {
@@ -23,7 +23,7 @@ export default function LandingPage() {
     { icon: Target, title: "Smart Goals", desc: "AI-powered goal tracking" },
     { icon: Brain, title: "Intelligent Tasks", desc: "Natural language processing" },
     { icon: Heart, title: "Wellness Focus", desc: "Mood & gratitude tracking" },
-    { icon: Sparkles, title: "Gamified Growth", desc: "Earn points & achievements" },
+    { icon: Bug, title: "Gamified Growth", desc: "Earn points & achievements" },
   ]
 
   return (
@@ -46,7 +46,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-500 rounded-xl flex items-center justify-center">
-              <Sparkles className="w-6 h-6 text-white" />
+              <Bug className="w-6 h-6 text-white" />
             </div>
             <span className="text-2xl font-bold bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
               LifeHub
@@ -158,7 +158,7 @@ export default function LandingPage() {
                   className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white px-8 py-4 text-lg rounded-xl transition-all duration-300 transform hover:scale-105"
                 >
                   Get Started Free
-                  <Sparkles className="w-5 h-5 ml-2" />
+                  <Bug className="w-5 h-5 ml-2" />
                 </Button>
               </Link>
             </CardContent>

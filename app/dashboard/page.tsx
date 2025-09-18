@@ -21,7 +21,7 @@ import {
   MapPin,
   Lightbulb,
   Plus,
-  Sparkles,
+  Bug,
   TrendingUp,
   Star,
   Zap,
@@ -71,9 +71,14 @@ export default function Dashboard() {
   const [stats, setStats] = useState({
     tasksCompleted: 0,
     currentStreak: 0,
-    totalEntries: 0,
-    upcomingTasks: 0,
+    totalEntries: 0,  
     recentGratitude: 0,
+    upcomingTasks: 0,
+    goalsInProgress: 0,
+    activeHabits: 0,
+    totalNotes: 0,
+    travelCount: 0,
+    totalResources: 0
   })
   const [showSettings, setShowSettings] = useState(false)
   const router = useRouter()
@@ -96,36 +101,147 @@ export default function Dashboard() {
     return () => clearInterval(timer)
   }, [router])
 
-  const loadUserStats = async (userId: string) => {
-    try {
-      // Load tasks
-      const tasks = JSON.parse(localStorage.getItem(`lifehub_tasks_${userId}`) || "[]")
-      const completedTasks = tasks.filter((t: any) => t.completed).length
-      const upcomingTasks = tasks.filter((t: any) => !t.completed && new Date(t.due_date) >= new Date()).length
-
-      // Load journal entries
-      const entries = JSON.parse(localStorage.getItem(`lifehub_journal_${userId}`) || "[]")
-
-      // Load gratitude entries
-      const gratitude = JSON.parse(localStorage.getItem(`lifehub_gratitude_${userId}`) || "[]")
-      const recentGratitude = gratitude.filter((g: any) => {
-        const entryDate = new Date(g.date)
-        const weekAgo = new Date()
-        weekAgo.setDate(weekAgo.getDate() - 7)
-        return entryDate >= weekAgo
-      }).length
-
-      setStats({
-        tasksCompleted: completedTasks,
-        currentStreak: Math.floor(Math.random() * 15) + 5, // Random streak for demo
-        totalEntries: entries.length,
-        upcomingTasks,
-        recentGratitude,
-      })
-    } catch (error) {
-      console.error("Error loading stats:", error)
+const loadUserStats = async (userId: string) => {
+  try {
+    if (!supabase) {
+      throw new Error("Supabase client not initialized")
     }
+
+    const today = new Date()
+    const weekAgo = new Date(today)
+    weekAgo.setDate(today.getDate() - 7)
+
+    // Run all queries in parallel
+    const [
+      tasksResult,
+      upcomingResult,
+      journalResult,
+      journalStreakResult,
+      gratitudeResult,
+      goalsResult,
+      habitsResult,
+      notesResult,
+      travelResult,
+      resourcesResult
+    ] = await Promise.all([
+      // Total tasks (for completed count)
+      supabase
+        .from('tasks')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId)
+        .eq('status', 'completed'),
+
+      // Total tasks count
+      supabase
+        .from('tasks')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId),
+
+      // Total journal entries
+      supabase
+        .from('journal_entries')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId),
+
+      // Journal entries for streak
+      supabase
+        .from('journal_entries')
+        .select('date')
+        .eq('user_id', userId)
+        .order('date', { ascending: false })
+        .limit(30),
+
+      // Gratitude in past 7 days
+      supabase
+        .from('gratitude_entries')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId),
+
+      // Goals in progress
+      supabase
+        .from('goals')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId)
+        .eq('status', 'in_progress'),
+
+      // Active habits
+      supabase
+        .from('habits')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId)
+        .eq('is_active', true),
+
+      // Total notes
+      supabase
+        .from('notes')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId),
+
+      // Travel entries
+      supabase
+        .from('travel_entries')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId),
+
+      // Resources
+      supabase
+        .from('resources')
+        .select('id', { count: 'exact' })
+        .eq('user_id', userId),
+    ])
+
+    // Handle errors
+    const results = [
+      tasksResult, upcomingResult, journalResult, journalStreakResult, gratitudeResult,
+      goalsResult, habitsResult, notesResult, travelResult, resourcesResult
+    ]
+    results.forEach((res) => {
+      if (res.error) throw res.error
+    })
+
+    // Calculate journal streak
+    let currentStreak = 0
+    if (journalStreakResult.data && journalStreakResult.data.length > 0) {
+      const dates = journalStreakResult.data.map(entry =>
+        new Date(entry.date).toISOString().split('T')[0]
+      )
+      const todayStr = today.toISOString().split('T')[0]
+      let checkDate = new Date(today)
+
+      if (dates.includes(todayStr)) {
+        currentStreak = 1
+        checkDate.setDate(checkDate.getDate() - 1)
+
+        while (true) {
+          const dateStr = checkDate.toISOString().split('T')[0]
+          if (dates.includes(dateStr)) {
+            currentStreak++
+            checkDate.setDate(checkDate.getDate() - 1)
+          } else {
+            break
+          }
+        }
+      }
+    }
+
+    // Set combined stats
+    setStats({
+      tasksCompleted: tasksResult.count || 0,
+      currentStreak,
+      totalEntries: journalResult.count || 0,
+      upcomingTasks: upcomingResult.count || 0, // This will now be the total tasks count
+      recentGratitude: gratitudeResult.count || 0,
+      goalsInProgress: goalsResult.count || 0,
+      activeHabits: habitsResult.count || 0,
+      totalNotes: notesResult.count || 0,
+      travelCount: travelResult.count || 0,
+      totalResources: resourcesResult.count || 0
+    })
+  } catch (error) {
+    console.error("Error loading stats:", error)
   }
+}
+
 
   const loadLiveActivities = (userId: string) => {
     try {
@@ -205,7 +321,7 @@ export default function Dashboard() {
       case "gratitude":
         return <Heart className="w-4 h-4 text-pink-400" />
       case "memory":
-        return <Sparkles className="w-4 h-4 text-yellow-400" />
+        return <Bug className="w-4 h-4 text-yellow-400" />
       default:
         return <Activity className="w-4 h-4 text-gray-400" />
     }
@@ -234,103 +350,86 @@ export default function Dashboard() {
 
   if (!user) return null
 
-  const modules = [
-    {
-      id: "tasks",
-      title: "Tasks",
-      icon: Target,
-      description: "Manage your daily tasks",
-      stats: `${stats.upcomingTasks} pending`,
-      color: "from-purple-500 to-pink-500",
-      href: "/dashboard/tasks",
-    },
-    {
-      id: "goals",
-      title: "Life Goals",
-      icon: Target,
-      description: "Weekly, monthly & yearly goals",
-      stats: "5 in progress",
-      color: "from-purple-500 to-pink-500",
-      href: "/dashboard/goals",
-    },
-    {
-      id: "health",
-      title: "Health Tracker",
-      icon: Heart,
-      description: "Diet, calories & wellness",
-      stats: "1,850 cal today",
-      color: "from-emerald-500 to-teal-500",
-      href: "/dashboard/health",
-    },
-    {
-      id: "journal",
-      title: "Daily Journal",
-      icon: BookOpen,
-      description: "Reflect and grow",
-      stats: `${stats.totalEntries} entries`,
-      color: "from-green-500 to-emerald-500",
-      href: "/dashboard/journal",
-    },
-    {
-      id: "gratitude",
-      title: "Gratitude Log",
-      icon: Heart,
-      description: "Practice thankfulness",
-      stats: `${stats.recentGratitude} this week`,
-      color: "from-red-500 to-pink-500",
-      href: "/dashboard/gratitude",
-    },
-    {
-      id: "finance",
-      title: "Finance Tracker",
-      icon: Wallet,
-      description: "Manage your money",
-      stats: "₹2,450 saved",
-      color: "from-yellow-500 to-orange-500",
-      href: "/dashboard/finance",
-    },
-    {
-      id: "notes",
-      title: "Notes",
-      icon: FileText,
-      description: "Capture thoughts & ideas",
-      stats: "12 notes",
-      color: "from-blue-500 to-cyan-500",
-      href: "/dashboard/notes",
-    },
-    {
-      id: "habits",
-      title: "Habit Tracker",
-      icon: Calendar,
-      description: "Build positive habits",
-      stats: "5 active habits",
-      color: "from-indigo-500 to-purple-500",
-      href: "/dashboard/habits",
-    },
-    {
-      id: "travel",
-      title: "Travel Log",
-      icon: MapPin,
-      description: "Places & memories",
-      stats: "8 places",
-      color: "from-teal-500 to-cyan-500",
-      href: "/dashboard/travel",
-    },
-    {
-      id: "resources",
-      title: "Resources",
-      icon: Lightbulb,
-      description: "Tools & inspiration",
-      stats: "15 bookmarked",
-      color: "from-indigo-500 to-purple-500",
-      href: "/dashboard/resources",
-    },
-  ]
+const modules = [
+  {
+    id: "tasks",
+    title: "Tasks",
+    icon: Target,
+    description: "Manage your daily tasks",
+    stats: `${stats.upcomingTasks} Tasks`,
+    color: "from-purple-500 to-pink-500",
+    href: "/dashboard/tasks",
+  },
+  {
+    id: "goals",
+    title: "Life Goals",
+    icon: Target,
+    description: "Weekly, monthly & yearly goals",
+    stats: `${stats.goalsInProgress} in progress`,
+    color: "from-purple-500 to-pink-500",
+    href: "/dashboard/goals",
+  },
+  {
+    id: "journal",
+    title: "Daily Journal",
+    icon: BookOpen,
+    description: "Reflect and grow",
+    stats: `${stats.totalEntries} entries`,
+    color: "from-green-500 to-emerald-500",
+    href: "/dashboard/journal",
+  },
+  {
+    id: "gratitude",
+    title: "Gratitude Log",
+    icon: Heart,
+    description: "Practice thankfulness",
+    stats: `${stats.recentGratitude} Thing I'm Grateful For`,
+    color: "from-red-500 to-pink-500",
+    href: "/dashboard/gratitude",
+  },
+  {
+    id: "notes",
+    title: "Notes",
+    icon: FileText,
+    description: "Capture thoughts & ideas",
+    stats: `${stats.totalNotes} notes`,
+    color: "from-blue-500 to-cyan-500",
+    href: "/dashboard/notes",
+  },
+  {
+    id: "habits",
+    title: "Habit Tracker",
+    icon: Calendar,
+    description: "Build positive habits",
+    stats: `${stats.activeHabits} active habits`,
+    color: "from-indigo-500 to-purple-500",
+    href: "/dashboard/habits",
+  },
+  {
+    id: "travel",
+    title: "Travel Log",
+    icon: MapPin,
+    description: "Places & memories",
+    stats: `${stats.travelCount} places`,
+    color: "from-teal-500 to-cyan-500",
+    href: "/dashboard/travel",
+  },
+  {
+    id: "resources",
+    title: "Resources",
+    icon: Lightbulb,
+    description: "Tools & inspiration",
+    stats: `${stats.totalResources} bookmarked`,
+    color: "from-indigo-500 to-purple-500",
+    href: "/dashboard/resources",
+  },
+]
+
 
   const quickStats = [
     {
       label: "Tasks Completed",
-      value: stats.tasksCompleted.toString(),
+      value: (stats.tasksCompleted ?? 0).toString(),
       icon: Target,
       color: "text-green-400",
     },
@@ -347,7 +446,7 @@ export default function Dashboard() {
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-4">
               <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-500 rounded-xl flex items-center justify-center">
-                <Sparkles className="w-6 h-6 text-white" />
+                <Bug className="w-6 h-6 text-white" />
               </div>
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold text-white">Welcome back, {user.name.split(" ")[0]}!</h1>
@@ -411,27 +510,10 @@ export default function Dashboard() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
         {/* Quick Stats */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-8">
-          {quickStats.map((stat, index) => (
-            <Card
-              key={index}
-              className="bg-white/5 backdrop-blur-md border border-white/10 hover:bg-white/10 transition-all duration-300"
-            >
-              <CardContent className="p-4 sm:p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-gray-400 text-xs sm:text-sm">{stat.label}</p>
-                    <p className="text-lg sm:text-2xl font-bold text-white">{stat.value}</p>
-                  </div>
-                  <stat.icon className={`w-6 h-6 sm:w-8 sm:h-8 ${stat.color}`} />
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+      
 
         {/* Live Activity Box */}
-        <Card className="mb-8 bg-white/5 backdrop-blur-md border border-white/10">
+        {/* <Card className="mb-8 bg-white/5 backdrop-blur-md border border-white/10">
           <CardHeader>
             <CardTitle className="text-white flex items-center space-x-2">
               <Activity className="w-5 h-5 text-green-400" />
@@ -478,7 +560,7 @@ export default function Dashboard() {
               </div>
             )}
           </CardContent>
-        </Card>
+        </Card> */}
 
         {/* Modules Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
@@ -511,6 +593,10 @@ export default function Dashboard() {
           ))}
         </div>
 
+        
+
+        
+
         {/* Quick Actions */}
         <div className="mt-8 flex flex-wrap gap-4">
           <Link href="/dashboard/tasks">
@@ -538,6 +624,8 @@ export default function Dashboard() {
             </Button>
           </Link>
         </div>
+
+        
       </div>
 
       {/* Chatbot */}
@@ -545,3 +633,24 @@ export default function Dashboard() {
     </div>
   )
 }
+
+
+
+  // <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-8">
+  //         {quickStats.map((stat, index) => (
+  //           <Card
+  //             key={index}
+  //             className="bg-white/5 backdrop-blur-md border border-white/10 hover:bg-white/10 transition-all duration-300"
+  //           >
+  //             <CardContent className="p-4 sm:p-6">
+  //               <div className="flex items-center justify-between">
+  //                 <div>
+  //                   <p className="text-gray-400 text-xs sm:text-sm">{stat.label}</p>
+  //                   <p className="text-lg sm:text-2xl font-bold text-white">{stat.value}</p>
+  //                 </div>
+  //                 <stat.icon className={`w-6 h-6 sm:w-8 sm:h-8 ${stat.color}`} />
+  //               </div>
+  //             </CardContent>
+  //           </Card>
+  //         ))}
+  //       </div>

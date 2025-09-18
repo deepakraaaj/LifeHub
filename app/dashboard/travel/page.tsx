@@ -1,6 +1,11 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import dynamic from "next/dynamic"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { createClient } from "@supabase/supabase-js"
+
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -19,74 +24,165 @@ import {
   Car,
   Ship,
   Train,
-  BikeIcon as Bicycle,
+  Bike as Bicycle,
+  Info,
 } from "lucide-react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { createClient } from "@supabase/supabase-js"
-import dynamic from "next/dynamic"
 import { useDebounce } from "@/hooks/use-debounce"
 
-//  🔹  Load the TravelMap only in the browser to avoid `window is not defined`
+// Travel map only on client
 const TravelMap = dynamic(() => import("@/components/travel-map"), { ssr: false })
 
+// --- Supabase ----------------------------------------------------------------
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""
+const supabase =
+  SUPABASE_URL && SUPABASE_KEY && !/your-project\.supabase\.co/i.test(SUPABASE_URL)
+    ? createClient(SUPABASE_URL, SUPABASE_KEY)
+    : null
 
-let supabase = null
-if (SUPABASE_URL && SUPABASE_KEY && !/your-project\.supabase\.co/i.test(SUPABASE_URL)) {
-  try {
-    supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
-  } catch (e) {
-    console.error("Failed to create Supabase client for Travel:", e)
-  }
-}
-
-// Helper function to detect RLS/auth errors
 const isSupabaseAuthError = (err: unknown) =>
   typeof err === "object" &&
   err !== null &&
   "message" in err &&
   typeof (err as any).message === "string" &&
-  ((err as any).message.includes("row-level security") ||
-    (err as any).message.includes("permission denied") ||
-    (err as any).message.includes("auth"))
+  (/(row-level security|permission denied|auth)/i.test((err as any).message))
+
+// --- Types -------------------------------------------------------------------
+type Transport = "plane" | "car" | "ship" | "train" | "bicycle" | ""
 
 interface TravelEntry {
   id: string
+  user_id: string | null
+  // UI fields
+  destination: string
+  notes: string
+  start_date: string // YYYY-MM-DD
+  end_date: string // YYYY-MM-DD (UI-only; DB stores only one date)
+  transportation: Transport
+  latitude: number | null
+  longitude: number | null
+  photos: string[]
+  videos: string[] // UI-only
+  accommodation: string // UI-only
+  budget: number // UI-only
+  currency: string // UI-only
+  rating: number // UI-only
+  tags: string[]
+  created_at: string
+  __source?: "supabase" | "local"
+}
+
+interface DbTravelPayload {
+  user_id: string | null
+  title: string
+  description: string | null
+  location: string
+  latitude: number | null
+  longitude: number | null
+  date: string // YYYY-MM-DD
+  photos: string[] | null
+  tags: string[] | null
+}
+
+// --- Helpers -----------------------------------------------------------------
+const toNull = <T extends string | number | undefined | null>(v: T) =>
+  v === "" || v === undefined ? null : (v as any)
+
+const parseLat = (v: string | number): number | null => {
+  const n = typeof v === "string" ? Number.parseFloat(v) : v
+  if (Number.isNaN(n)) return null
+  return Math.max(-90, Math.min(90, n))
+}
+
+const parseLng = (v: string | number): number | null => {
+  const n = typeof v === "string" ? Number.parseFloat(v) : v
+  if (Number.isNaN(n)) return null
+  return Math.max(-180, Math.min(180, n))
+}
+
+const makeDbPayload = (userId: string | null, form: {
   destination: string
   notes: string
   start_date: string
-  end_date: string
-  transportation: "plane" | "car" | "ship" | "train" | "bicycle" | ""
-  latitude: number
-  longitude: number
   photos: string[]
-  videos: string[]
-  accommodation: string
-  budget: number
-  currency: string
-  rating: number
   tags: string[]
-  created_at: string
-  user_id: string
-}
+  latitude: string | number
+  longitude: string | number
+}): DbTravelPayload => ({
+  user_id: userId,
+  title: form.destination.trim(),                // map UI -> DB
+  description: toNull(form.notes?.trim()),
+  location: form.destination.trim(),
+  latitude: parseLat(form.latitude),
+  longitude: parseLng(form.longitude),
+  date: form.start_date,                         // DB has a single `date`
+  photos: form.photos?.length ? form.photos : null,
+  tags: form.tags?.length ? form.tags : null,
+})
 
+const dbRowToUi = (row: any): TravelEntry => ({
+  id: row.id,
+  user_id: row.user_id ?? null,
+  destination: row.location ?? row.title ?? "",
+  notes: row.description ?? "",
+  start_date: row.date,               // DB date -> UI start_date
+  end_date: row.date,                 // default to same day
+  transportation: "",                 // UI-only (local)
+  latitude: row.latitude === null ? null : Number(row.latitude),
+  longitude: row.longitude === null ? null : Number(row.longitude),
+  photos: Array.isArray(row.photos) ? row.photos : [],
+  videos: [],                         // UI-only
+  accommodation: "",                  // UI-only
+  budget: 0,                          // UI-only
+  currency: "USD",                    // UI-only
+  rating: 5,                          // UI-only
+  tags: Array.isArray(row.tags) ? row.tags : [],
+  created_at: row.created_at ?? new Date().toISOString(),
+  __source: "supabase",
+})
+
+// Merge DB items with local-only metadata for same id
+const overlayLocalMeta = (db: TravelEntry[], local: TravelEntry[]) =>
+  db.map(d => {
+    const l = local.find(x => x.id === d.id)
+    return l ? { ...d, ...pickLocalMeta(l) } : d
+  })
+
+const pickLocalMeta = (e: TravelEntry): Partial<TravelEntry> => ({
+  end_date: e.end_date,
+  transportation: e.transportation,
+  videos: e.videos,
+  accommodation: e.accommodation,
+  budget: e.budget,
+  currency: e.currency,
+  rating: e.rating,
+})
+
+// --- Component ---------------------------------------------------------------
 export default function TravelPage() {
   const [entries, setEntries] = useState<TravelEntry[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [user, setUser] = useState<any>(null)
+  const [supaUserId, setSupaUserId] = useState<string | null>(null)
   const router = useRouter()
 
+  // toast
+  const [toast, setToast] = useState<{ msg: string; tone?: "success" | "warning" | "error" | "info" } | null>(null)
+  const showToast = (msg: string, tone: "success" | "warning" | "error" | "info" = "info") => {
+    setToast({ msg, tone })
+    window.clearTimeout((showToast as any)._t)
+    ;(showToast as any)._t = window.setTimeout(() => setToast(null), 2200)
+  }
+
+  // form fields
   const [showAddForm, setShowAddForm] = useState(false)
   const [editingEntry, setEditingEntry] = useState<TravelEntry | null>(null)
 
-  // Form fields
   const [formDestination, setFormDestination] = useState("")
   const [formNotes, setFormNotes] = useState("")
   const [formStartDate, setFormStartDate] = useState("")
   const [formEndDate, setFormEndDate] = useState("")
-  const [formTransportation, setFormTransportation] = useState<"plane" | "car" | "ship" | "train" | "bicycle" | "">("")
+  const [formTransportation, setFormTransportation] = useState<Transport>("")
   const [formLatitude, setFormLatitude] = useState<number | string>("")
   const [formLongitude, setFormLongitude] = useState<number | string>("")
   const [formPhotos, setFormPhotos] = useState<string[]>([])
@@ -98,55 +194,87 @@ export default function TravelPage() {
   const [formTags, setFormTags] = useState("")
 
   const [searchQuery, setSearchQuery] = useState("")
-  const debouncedSearchQuery = useDebounce(searchQuery, 500)
+  const debouncedSearchQuery = useDebounce(searchQuery, 400)
 
+  // --- Load user + session ---------------------------------------------------
   useEffect(() => {
-    const userData = localStorage.getItem("lifehub_user")
-    if (!userData) {
+    const u = localStorage.getItem("lifehub_user")
+    if (!u) {
       router.push("/auth")
       return
     }
-    const parsedUser = JSON.parse(userData)
-    setUser(parsedUser)
-    loadEntries(parsedUser.id)
+    const parsed = JSON.parse(u)
+    setUser(parsed)
+
+    ;(async () => {
+      if (supabase) {
+        try {
+          const { data } = await supabase.auth.getUser()
+          setSupaUserId(data?.user?.id ?? null)
+        } catch {
+          setSupaUserId(null)
+        }
+      }
+      await loadEntries(parsed.id, supaUserId)
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router])
 
-  const loadEntries = async (userId: string) => {
+  useEffect(() => {
+    if (user?.id) loadEntries(user.id, supaUserId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supaUserId])
+
+  // --- Load entries ----------------------------------------------------------
+  const loadEntries = async (localUserId: string, supaId: string | null) => {
+    setIsLoading(true)
     try {
-      if (supabase) {
+      let dbItems: TravelEntry[] = []
+
+      if (supabase && supaId) {
         try {
           const { data, error } = await supabase
             .from("travel_entries")
             .select("*")
-            .eq("user_id", userId)
-            .order("start_date", { ascending: false })
+            .eq("user_id", supaId)
+            .order("date", { ascending: false })
 
-          if (error) {
-            console.warn("Supabase error:", error.message)
-            throw error
-          }
-          if (data) {
-            setEntries(data)
-            return
-          }
-        } catch (err: any) {
-          console.warn("Supabase loadEntries failed, switching to local:", err?.message || err)
-          if (!isSupabaseAuthError(err)) {
-            console.error("Unexpected Supabase error:", err)
-          }
+          if (error) throw error
+          dbItems = (data ?? []).map(dbRowToUi)
+        } catch (err) {
+          console.warn("Supabase fetch failed, will merge with local.", err)
+          if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; showing local data", "warning")
         }
+      } else if (supabase && !supaId) {
+        showToast("No Supabase session; showing local data", "warning")
       }
-      // localStorage fallback
-      const localEntries = JSON.parse(localStorage.getItem(`lifehub_travel_${userId}`) || "[]")
-      setEntries(localEntries)
-    } catch (error: any) {
-      console.error("Error loading travel entries:", error?.message || error)
-      setEntries([]) // Set empty array as fallback
+
+      const localItems: TravelEntry[] = JSON.parse(
+        localStorage.getItem(`lifehub_travel_${localUserId}`) || "[]"
+      ).map((e: TravelEntry) => ({ ...e, __source: e.__source ?? "local" }))
+
+      // overlay local-only meta onto DB items + add local-only entries
+      const merged = overlayLocalMeta(dbItems, localItems)
+      const localOnly = localItems.filter(l => !dbItems.some(d => d.id === l.id))
+      const finalList = [...merged, ...localOnly]
+
+      setEntries(finalList)
+      showToast(
+        supabase && supaId
+          ? `Loaded ${merged.length} from Supabase, ${localOnly.length} from local`
+          : `Loaded ${finalList.length} from local`,
+        supabase && supaId ? "info" : "warning"
+      )
+    } catch (e) {
+      console.error(e)
+      setEntries([])
+      showToast("Failed to load trips", "error")
     } finally {
       setIsLoading(false)
     }
   }
 
+  // --- Form helpers ----------------------------------------------------------
   const resetForm = () => {
     setFormDestination("")
     setFormNotes("")
@@ -166,229 +294,228 @@ export default function TravelPage() {
     setEditingEntry(null)
   }
 
-  const validateCoordinates = (lat: number | string, lng: number | string) => {
-    const latitude = typeof lat === "string" ? Number.parseFloat(lat) : lat
-    const longitude = typeof lng === "string" ? Number.parseFloat(lng) : lng
-
-    if (isNaN(latitude) || isNaN(longitude)) {
-      return { latitude: 0, longitude: 0 }
-    }
-
-    // Clamp values to valid ranges
-    const clampedLat = Math.max(-90, Math.min(90, latitude))
-    const clampedLng = Math.max(-180, Math.min(180, longitude))
-
-    return { latitude: clampedLat, longitude: clampedLng }
-  }
-
-  const addEntry = async () => {
-    if (!formDestination.trim() || !formStartDate.trim() || !formEndDate.trim() || !user) return
-
-    const coords = validateCoordinates(formLatitude, formLongitude)
-
-    const newEntry: TravelEntry = {
-      id: crypto.randomUUID(),
-      destination: formDestination,
-      notes: formNotes,
-      start_date: formStartDate,
-      end_date: formEndDate,
-      transportation: formTransportation || "",
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      photos: formPhotos,
-      videos: formVideos,
-      accommodation: formAccommodation,
-      budget: formBudget,
-      currency: formCurrency,
-      rating: formRating,
-      tags: formTags.split(",").map((tag) => tag.trim()),
-      created_at: new Date().toISOString(),
-      user_id: user.id,
-    }
-
-    try {
-      if (supabase) {
-        try {
-          const { data, error } = await supabase.from("travel_entries").insert([newEntry]).select()
-
-          if (error) throw error
-          if (data) {
-            setEntries([data[0], ...entries])
-          }
-        } catch (err) {
-          if (isSupabaseAuthError(err)) {
-            console.warn("Supabase addEntry blocked by RLS, storing locally.")
-          } else {
-            console.error("Supabase error:", err)
-          }
-          // Fall back to local storage
-          const updatedEntries = [newEntry, ...entries]
-          setEntries(updatedEntries)
-          localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(updatedEntries))
-        }
-      } else {
-        const updatedEntries = [newEntry, ...entries]
-        setEntries(updatedEntries)
-        localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(updatedEntries))
-      }
-
-      resetForm()
-
-      // Award points for travel entry
-      const updatedUser = { ...user, lifePoints: user.lifePoints + 20 }
-      localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
-
-      if (supabase) {
-        try {
-          await supabase.from("profiles").update({ life_points: updatedUser.lifePoints }).eq("id", user.id)
-        } catch (err) {
-          console.warn("Failed to update points in Supabase")
-        }
-      }
-    } catch (error) {
-      console.error("Error saving travel entry:", error)
-    }
-  }
-
   const editEntry = (entry: TravelEntry) => {
     setEditingEntry(entry)
     setFormDestination(entry.destination)
     setFormNotes(entry.notes)
-    setFormStartDate(entry.start_date.split("T")[0])
-    setFormEndDate(entry.end_date.split("T")[0])
+    setFormStartDate(entry.start_date)
+    setFormEndDate(entry.end_date)
     setFormTransportation(entry.transportation || "")
-    setFormLatitude(entry.latitude || "")
-    setFormLongitude(entry.longitude || "")
+    setFormLatitude(entry.latitude ?? "")
+    setFormLongitude(entry.longitude ?? "")
     setFormPhotos(entry.photos || [])
     setFormVideos(entry.videos || [])
     setFormAccommodation(entry.accommodation || "")
     setFormBudget(entry.budget || 0)
     setFormCurrency(entry.currency || "USD")
     setFormRating(entry.rating || 5)
-    setFormTags(entry.tags ? entry.tags.join(", ") : "")
+    setFormTags(entry.tags?.join(", ") || "")
     setShowAddForm(true)
+    showToast(entry.__source === "supabase" ? "Editing Supabase trip" : "Editing local trip", "info")
   }
 
-  const updateEntry = async () => {
-    if (!editingEntry || !formDestination.trim() || !formStartDate.trim() || !formEndDate.trim() || !user) return
+  // --- CRUD: Add / Update / Delete ------------------------------------------
+  const persistLocalList = (list: TravelEntry[]) => {
+    localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(list))
+  }
 
-    const coords = validateCoordinates(formLatitude, formLongitude)
+  const addEntry = async () => {
+    if (!formDestination.trim() || !formStartDate.trim() || !user) return
 
-    const updatedEntry: TravelEntry = {
-      ...editingEntry,
-      destination: formDestination,
+    const baseUi: TravelEntry = {
+      id: crypto.randomUUID(),
+      user_id: supaUserId ?? null,
+      destination: formDestination.trim(),
       notes: formNotes,
       start_date: formStartDate,
-      end_date: formEndDate,
+      end_date: formEndDate || formStartDate,
       transportation: formTransportation || "",
-      latitude: coords.latitude,
-      longitude: coords.longitude,
+      latitude: parseLat(formLatitude),
+      longitude: parseLng(formLongitude),
       photos: formPhotos,
       videos: formVideos,
       accommodation: formAccommodation,
       budget: formBudget,
       currency: formCurrency,
       rating: formRating,
-      tags: formTags.split(",").map((tag) => tag.trim()),
+      tags: formTags.split(",").map(t => t.trim()).filter(Boolean),
+      created_at: new Date().toISOString(),
+      __source: supaUserId ? "supabase" : "local",
     }
 
-    try {
-      if (supabase) {
-        try {
-          const { error } = await supabase.from("travel_entries").update(updatedEntry).eq("id", editingEntry.id)
-          if (error) throw error
-        } catch (err) {
-          if (isSupabaseAuthError(err)) {
-            console.warn("Supabase updateEntry blocked, using local fallback.")
-          } else {
-            console.error(err)
-          }
-          // Fall back to local storage
-          const updatedEntries = entries.map((e) => (e.id === editingEntry.id ? updatedEntry : e))
-          setEntries(updatedEntries)
-          localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(updatedEntries))
+    let savedToSupabase = false
+    let uiEntry = { ...baseUi }
+
+    if (supabase && supaUserId) {
+      try {
+        const payload = makeDbPayload(supaUserId, {
+          destination: baseUi.destination,
+          notes: baseUi.notes,
+          start_date: baseUi.start_date,
+          photos: baseUi.photos,
+          tags: baseUi.tags,
+          latitude: formLatitude,
+          longitude: formLongitude,
+        })
+        const { data, error } = await supabase.from("travel_entries").insert([payload]).select().single()
+        if (error) throw error
+
+        savedToSupabase = true
+        uiEntry = {
+          ...uiEntry,
+          id: data.id,
+          user_id: data.user_id,
+          destination: data.location,
+          notes: data.description ?? "",
+          start_date: data.date,
+          // keep UI-only end_date etc as entered
+          photos: Array.isArray(data.photos) ? data.photos : [],
+          tags: Array.isArray(data.tags) ? data.tags : [],
+          created_at: data.created_at ?? uiEntry.created_at,
+          __source: "supabase",
         }
-      } else {
-        const updatedEntries = entries.map((e) => (e.id === editingEntry.id ? updatedEntry : e))
-        setEntries(updatedEntries)
-        localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(updatedEntries))
+      } catch (err) {
+        console.warn("Supabase insert failed, saving locally.", err)
+        if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; saved locally", "warning")
       }
-
-      setEntries(entries.map((e) => (e.id === editingEntry.id ? updatedEntry : e)))
-      resetForm()
-    } catch (error) {
-      console.error("Error updating travel entry:", error)
+    } else if (supabase && !supaUserId) {
+      showToast("No Supabase session; saved locally", "warning")
     }
+
+    const next = [uiEntry, ...entries]
+    setEntries(next)
+    persistLocalList(next)
+    showToast(savedToSupabase ? "Trip saved to Supabase" : "Trip saved locally", savedToSupabase ? "success" : "warning")
+
+    // Life points (local)
+    const updatedUser = { ...user, lifePoints: (user.lifePoints ?? 0) + 20 }
+    localStorage.setItem("lifehub_user", JSON.stringify(updatedUser))
+
+    resetForm()
+  }
+
+  const updateEntry = async () => {
+    if (!editingEntry || !formDestination.trim() || !formStartDate.trim() || !user) return
+
+    let updated: TravelEntry = {
+      ...editingEntry,
+      destination: formDestination.trim(),
+      notes: formNotes,
+      start_date: formStartDate,
+      end_date: formEndDate || formStartDate,
+      transportation: formTransportation || "",
+      latitude: parseLat(formLatitude),
+      longitude: parseLng(formLongitude),
+      photos: formPhotos,
+      videos: formVideos,
+      accommodation: formAccommodation,
+      budget: formBudget,
+      currency: formCurrency,
+      rating: formRating,
+      tags: formTags.split(",").map(t => t.trim()).filter(Boolean),
+    }
+
+    let savedToSupabase = false
+
+    if (supabase && supaUserId && editingEntry.__source === "supabase") {
+      try {
+        const payload = makeDbPayload(supaUserId, {
+          destination: updated.destination,
+          notes: updated.notes,
+          start_date: updated.start_date,
+          photos: updated.photos,
+          tags: updated.tags,
+          latitude: updated.latitude ?? "",
+          longitude: updated.longitude ?? "",
+        })
+        const { data, error } = await supabase
+          .from("travel_entries")
+          .update(payload)
+          .eq("id", editingEntry.id)
+          .eq("user_id", supaUserId)
+          .select()
+          .single()
+
+        if (error) throw error
+        savedToSupabase = true
+        updated = {
+          ...updated,
+          destination: data.location,
+          notes: data.description ?? "",
+          start_date: data.date,
+          photos: Array.isArray(data.photos) ? data.photos : [],
+          tags: Array.isArray(data.tags) ? data.tags : [],
+          __source: "supabase",
+        }
+      } catch (err) {
+        console.warn("Supabase update failed; keeping local changes.", err)
+        if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; updated locally", "warning")
+      }
+    } else if (supabase && !supaUserId && editingEntry.__source === "supabase") {
+      showToast("No Supabase session; updated locally", "warning")
+    }
+
+    const next = entries.map(e => (e.id === editingEntry.id ? updated : e))
+    setEntries(next)
+    persistLocalList(next)
+    showToast(savedToSupabase ? "Trip updated in Supabase" : "Trip updated locally", savedToSupabase ? "success" : "warning")
+    resetForm()
   }
 
   const deleteEntry = async (entryId: string) => {
-    try {
-      if (supabase) {
-        try {
-          const { error } = await supabase.from("travel_entries").delete().eq("id", entryId)
+    let deletedInSupabase = false
+    const target = entries.find(e => e.id === entryId)
 
-          if (error) throw error
-        } catch (err) {
-          if (isSupabaseAuthError(err)) {
-            console.warn("Supabase deleteEntry blocked, using local fallback.")
-          } else {
-            console.error(err)
-          }
-          // Fall back to local storage
-          const updatedEntries = entries.filter((e) => e.id !== entryId)
-          localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(updatedEntries))
-        }
-      } else {
-        const updatedEntries = entries.filter((e) => e.id !== entryId)
-        localStorage.setItem(`lifehub_travel_${user.id}`, JSON.stringify(updatedEntries))
+    if (supabase && supaUserId && target?.__source === "supabase") {
+      try {
+        const { error } = await supabase
+          .from("travel_entries")
+          .delete()
+          .eq("id", entryId)
+          .eq("user_id", supaUserId)
+        if (error) throw error
+        deletedInSupabase = true
+      } catch (err) {
+        console.warn("Supabase delete failed; removing locally.", err)
+        if (isSupabaseAuthError(err)) showToast("RLS/auth blocked; deleted locally", "warning")
       }
-
-      setEntries(entries.filter((e) => e.id !== entryId))
-    } catch (error) {
-      console.error("Error deleting travel entry:", error)
+    } else if (supabase && !supaUserId && target?.__source === "supabase") {
+      showToast("No Supabase session; deleted locally", "warning")
     }
+
+    const next = entries.filter(e => e.id !== entryId)
+    setEntries(next)
+    persistLocalList(next)
+    showToast(deletedInSupabase ? "Deleted from Supabase" : "Deleted locally", deletedInSupabase ? "success" : "warning")
   }
 
-  const getTransportationIcon = (transportation: string) => {
-    switch (transportation) {
-      case "plane":
-        return <Plane className="w-4 h-4" />
-      case "car":
-        return <Car className="w-4 h-4" />
-      case "ship":
-        return <Ship className="w-4 h-4" />
-      case "train":
-        return <Train className="w-4 h-4" />
-      case "bicycle":
-        return <Bicycle className="w-4 h-4" />
-      default:
-        return null
-    }
-  }
-
+  // --- Derived data ----------------------------------------------------------
   const totalTrips = entries.length
-  const totalDestinations = new Set(entries.map((e) => e.destination)).size
-  const totalDaysTraveled = entries.reduce((sum, entry) => {
-    const start = new Date(entry.start_date)
-    const end = new Date(entry.end_date)
-    const diffTime = Math.abs(end.getTime() - start.getTime())
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1 // +1 to include start day
-    return sum + diffDays
+  const totalDestinations = new Set(entries.map(e => e.destination)).size
+  const totalDaysTraveled = entries.reduce((sum, e) => {
+    const start = new Date(e.start_date)
+    const end = new Date(e.end_date || e.start_date)
+    const diff = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 86400000) + 1)
+    return sum + diff
   }, 0)
 
-  const handleSearch = useCallback((query: string) => {
-    setSearchQuery(query)
-  }, [])
-
-  const filteredEntries = entries.filter((entry) => {
-    const searchTermLower = debouncedSearchQuery.toLowerCase()
+  const handleSearch = useCallback((q: string) => setSearchQuery(q), [])
+  const filteredEntries = entries.filter(entry => {
+    const q = debouncedSearchQuery.toLowerCase()
     return (
-      entry.destination.toLowerCase().includes(searchTermLower) ||
-      entry.notes.toLowerCase().includes(searchTermLower) ||
-      entry.accommodation.toLowerCase().includes(searchTermLower) ||
-      entry.tags.some((tag) => tag.toLowerCase().includes(searchTermLower))
+      entry.destination.toLowerCase().includes(q) ||
+      entry.notes.toLowerCase().includes(q) ||
+      entry.accommodation.toLowerCase().includes(q) ||
+      entry.tags.some(t => t.toLowerCase().includes(q))
     )
   })
+
+  const getTransportationIcon = (t: Transport) =>
+    t === "plane" ? <Plane className="w-4 h-4" /> :
+    t === "car" ? <Car className="w-4 h-4" /> :
+    t === "ship" ? <Ship className="w-4 h-4" /> :
+    t === "train" ? <Train className="w-4 h-4" /> :
+    t === "bicycle" ? <Bicycle className="w-4 h-4" /> : null
 
   if (isLoading) {
     return (
@@ -404,7 +531,7 @@ export default function TravelPage() {
       <header className="border-b border-white/10 bg-white/5 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
+            <div className="flex items-center gap-3">
               <Link href="/dashboard">
                 <Button variant="ghost" size="icon" className="text-white hover:bg-white/10">
                   <ArrowLeft className="w-5 h-5" />
@@ -418,7 +545,7 @@ export default function TravelPage() {
             {!showAddForm && (
               <Button
                 onClick={() => setShowAddForm(true)}
-                className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+                className="w-full sm:w-auto bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
               >
                 <Plus className="w-4 h-4 mr-2" />
                 Add Trip
@@ -429,10 +556,10 @@ export default function TravelPage() {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-        {/* Travel Statistics */}
+        {/* Stats */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <Card className="bg-white/5 backdrop-blur-md border border-white/10 text-white">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardHeader className="flex items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">Total Trips</CardTitle>
               <Globe className="h-4 w-4 text-gray-400" />
             </CardHeader>
@@ -442,7 +569,7 @@ export default function TravelPage() {
             </CardContent>
           </Card>
           <Card className="bg-white/5 backdrop-blur-md border border-white/10 text-white">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardHeader className="flex items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">Unique Destinations</CardTitle>
               <MapPin className="h-4 w-4 text-gray-400" />
             </CardHeader>
@@ -452,7 +579,7 @@ export default function TravelPage() {
             </CardContent>
           </Card>
           <Card className="bg-white/5 backdrop-blur-md border border-white/10 text-white">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardHeader className="flex items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">Days Traveled</CardTitle>
               <Calendar className="h-4 w-4 text-gray-400" />
             </CardHeader>
@@ -463,7 +590,7 @@ export default function TravelPage() {
           </Card>
         </div>
 
-        {/* Add/Edit Trip Form */}
+        {/* Form */}
         {showAddForm && (
           <Card className="bg-white/5 backdrop-blur-md border border-white/10">
             <CardHeader>
@@ -476,9 +603,7 @@ export default function TravelPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="destination" className="text-white">
-                  Destination *
-                </Label>
+                <Label htmlFor="destination" className="text-white">Destination *</Label>
                 <Input
                   id="destination"
                   placeholder="e.g., Paris, France"
@@ -487,10 +612,30 @@ export default function TravelPage() {
                   className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                 />
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label className="text-white">Start Date *</Label>
+                  <Input
+                    type="date"
+                    value={formStartDate}
+                    onChange={(e) => setFormStartDate(e.target.value)}
+                    className="bg-white/5 border-white/20 text-white"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-white">End Date</Label>
+                  <Input
+                    type="date"
+                    value={formEndDate}
+                    onChange={(e) => setFormEndDate(e.target.value)}
+                    className="bg-white/5 border-white/20 text-white"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-2">
-                <Label htmlFor="notes" className="text-white">
-                  Notes
-                </Label>
+                <Label htmlFor="notes" className="text-white">Notes</Label>
                 <Textarea
                   id="notes"
                   placeholder="Memories, tips, or highlights from your trip..."
@@ -499,148 +644,100 @@ export default function TravelPage() {
                   className="min-h-24 bg-white/5 border-white/20 text-white placeholder:text-gray-400 resize-none"
                 />
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="startDate" className="text-white">
-                    Start Date *
-                  </Label>
+                  <Label className="text-white">Latitude (optional)</Label>
                   <Input
-                    id="startDate"
-                    type="date"
-                    value={formStartDate}
-                    onChange={(e) => setFormStartDate(e.target.value)}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="endDate" className="text-white">
-                    End Date *
-                  </Label>
-                  <Input
-                    id="endDate"
-                    type="date"
-                    value={formEndDate}
-                    onChange={(e) => setFormEndDate(e.target.value)}
-                    className="bg-white/5 border-white/20 text-white"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="latitude" className="text-white">
-                    Latitude (optional)
-                  </Label>
-                  <Input
-                    id="latitude"
                     type="number"
                     step="0.000001"
-                    placeholder="e.g., 48.8566"
+                    placeholder="48.8566"
                     value={formLatitude}
                     onChange={(e) => setFormLatitude(e.target.value)}
                     className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="longitude" className="text-white">
-                    Longitude (optional)
-                  </Label>
+                  <Label className="text-white">Longitude (optional)</Label>
                   <Input
-                    id="longitude"
                     type="number"
                     step="0.000001"
-                    placeholder="e.g., 2.3522"
+                    placeholder="2.3522"
                     value={formLongitude}
                     onChange={(e) => setFormLongitude(e.target.value)}
                     className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                   />
                 </div>
               </div>
+
               <div className="space-y-2">
                 <Label className="text-white">Transportation</Label>
                 <div className="flex flex-wrap gap-2">
-                  {(["plane", "car", "ship", "train", "bicycle"] as const).map((transport) => (
+                  {(["plane", "car", "ship", "train", "bicycle"] as const).map(t => (
                     <Button
-                      key={transport}
-                      variant={formTransportation === transport ? "default" : "outline"}
+                      key={t}
+                      variant={formTransportation === t ? "default" : "outline"}
                       size="sm"
-                      onClick={() => setFormTransportation(transport)}
+                      onClick={() => setFormTransportation(t)}
                       className={
-                        formTransportation === transport
+                        formTransportation === t
                           ? "bg-purple-500 hover:bg-purple-600 border-0"
                           : "border-white/20 text-white hover:bg-white/10"
                       }
                     >
-                      {getTransportationIcon(transport)}
-                      <span className="ml-2 capitalize">{transport}</span>
+                      {getTransportationIcon(t)}
+                      <span className="ml-2 capitalize">{t}</span>
                     </Button>
                   ))}
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="photos" className="text-white">
-                  Photos (comma-separated URLs)
-                </Label>
+                <Label className="text-white">Photos (comma-separated URLs)</Label>
                 <Input
-                  id="photos"
                   type="text"
-                  placeholder="e.g., url1, url2, url3"
+                  placeholder="url1, url2, url3"
                   value={formPhotos.join(",")}
-                  onChange={(e) => setFormPhotos(e.target.value.split(",").map((url) => url.trim()))}
+                  onChange={(e) => setFormPhotos(e.target.value.split(",").map(s => s.trim()).filter(Boolean))}
                   className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                 />
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="videos" className="text-white">
-                  Videos (comma-separated URLs)
-                </Label>
+                <Label className="text-white">Videos (comma-separated URLs, local only)</Label>
                 <Input
-                  id="videos"
                   type="text"
-                  placeholder="e.g., url1, url2, url3"
+                  placeholder="url1, url2"
                   value={formVideos.join(",")}
-                  onChange={(e) => setFormVideos(e.target.value.split(",").map((url) => url.trim()))}
+                  onChange={(e) => setFormVideos(e.target.value.split(",").map(s => s.trim()).filter(Boolean))}
                   className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                 />
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="accommodation" className="text-white">
-                  Accommodation
-                </Label>
-                <Input
-                  id="accommodation"
-                  type="text"
-                  placeholder="e.g., The Ritz, Airbnb"
-                  value={formAccommodation}
-                  onChange={(e) => setFormAccommodation(e.target.value)}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="budget" className="text-white">
-                    Budget
-                  </Label>
+                  <Label className="text-white">Accommodation (local only)</Label>
                   <Input
-                    id="budget"
+                    placeholder="Airbnb, hotel..."
+                    value={formAccommodation}
+                    onChange={(e) => setFormAccommodation(e.target.value)}
+                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-white">Budget (local only)</Label>
+                  <Input
                     type="number"
-                    placeholder="e.g., 1000"
+                    placeholder="1000"
                     value={formBudget}
                     onChange={(e) => setFormBudget(Number(e.target.value))}
                     className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="currency" className="text-white">
-                    Currency
-                  </Label>
+                  <Label className="text-white">Currency (local only)</Label>
                   <Input
-                    id="currency"
-                    type="text"
-                    placeholder="e.g., USD, INR"
+                    placeholder="USD, INR"
                     value={formCurrency}
                     onChange={(e) => setFormCurrency(e.target.value)}
                     className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
@@ -648,40 +745,34 @@ export default function TravelPage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="rating" className="text-white">
-                  Rating (1-5)
-                </Label>
-                <Input
-                  id="rating"
-                  type="number"
-                  min="1"
-                  max="5"
-                  placeholder="e.g., 4"
-                  value={formRating}
-                  onChange={(e) => setFormRating(Number(e.target.value))}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label className="text-white">Rating (1–5, local only)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={5}
+                    value={formRating}
+                    onChange={(e) => setFormRating(Number(e.target.value))}
+                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-white">Tags (comma-separated)</Label>
+                  <Input
+                    type="text"
+                    placeholder="adventure, cultural"
+                    value={formTags}
+                    onChange={(e) => setFormTags(e.target.value)}
+                    className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
+                  />
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="tags" className="text-white">
-                  Tags (comma-separated)
-                </Label>
-                <Input
-                  id="tags"
-                  type="text"
-                  placeholder="e.g., adventure, cultural, relaxing"
-                  value={formTags}
-                  onChange={(e) => setFormTags(e.target.value)}
-                  className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
-                />
-              </div>
-
-              <div className="flex space-x-4 pt-4">
+              <div className="flex gap-4 max-sm:flex-col pt-2">
                 <Button
                   onClick={editingEntry ? updateEntry : addEntry}
-                  disabled={!formDestination.trim() || !formStartDate.trim() || !formEndDate.trim()}
+                  disabled={!formDestination.trim() || !formStartDate.trim()}
                   className="flex-1 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
                 >
                   <Plane className="w-4 h-4 mr-2" />
@@ -699,19 +790,19 @@ export default function TravelPage() {
           </Card>
         )}
 
-        {/* Travel Map */}
+        {/* Map */}
         <Card className="bg-white/5 backdrop-blur-md border border-white/10">
           <CardHeader>
             <CardTitle className="text-white">Your Travel Map</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="h-[400px] rounded-lg overflow-hidden">
+            <div className="h-[300px] sm:h-[380px] md:h-[420px] rounded-lg overflow-hidden">
               <TravelMap entries={filteredEntries} />
             </div>
           </CardContent>
         </Card>
 
-        {/* Travel Entries List */}
+        {/* List + Search */}
         <div className="space-y-6">
           <Input
             type="search"
@@ -720,6 +811,7 @@ export default function TravelPage() {
             onChange={(e) => handleSearch(e.target.value)}
             className="bg-white/5 border-white/20 text-white placeholder:text-gray-400"
           />
+
           {filteredEntries.length === 0 ? (
             <Card className="bg-white/5 backdrop-blur-md border border-white/10">
               <CardContent className="p-12 text-center">
@@ -728,7 +820,7 @@ export default function TravelPage() {
                 <p className="text-gray-400 mb-4">Start documenting your adventures by adding your first trip!</p>
                 <Button
                   onClick={() => setShowAddForm(true)}
-                  className="bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+                  className="w-full sm:w-auto bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
                 >
                   <Plus className="w-4 h-4 mr-2" />
                   Add Your First Trip
@@ -739,29 +831,47 @@ export default function TravelPage() {
             filteredEntries.map((entry) => (
               <Card key={entry.id} className="bg-white/5 backdrop-blur-md border border-white/10">
                 <CardContent className="p-6">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex-1">
-                      <div className="flex items-center space-x-3 mb-2">
-                        <MapPin className="w-5 h-5 text-blue-400" />
-                        <h3 className="text-xl font-bold text-white">{entry.destination}</h3>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-3 mb-2">
+                        <MapPin className="w-5 h-5 text-blue-400 shrink-0" />
+                        <h3 className="text-xl font-bold text-white truncate">{entry.destination}</h3>
+                        <span
+                          className={
+                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs border " +
+                            (entry.__source === "supabase"
+                              ? "bg-green-500/15 text-green-200 border-green-500/30"
+                              : "bg-slate-500/15 text-slate-200 border-slate-500/30")
+                          }
+                          title={entry.__source === "supabase" ? "Stored in Supabase" : "Stored locally"}
+                        >
+                          <Info className="w-3 h-3" />
+                          {entry.__source === "supabase" ? "Supabase" : "Local"}
+                        </span>
                       </div>
-                      <div className="flex items-center space-x-4 text-gray-400 text-sm mb-3">
-                        <div className="flex items-center space-x-1">
+
+                      <div className="flex flex-wrap items-center gap-4 text-gray-400 text-sm mb-3">
+                        <div className="flex items-center gap-1">
                           <Calendar className="w-4 h-4" />
                           <span>
-                            {new Date(entry.start_date).toLocaleDateString()} -{" "}
-                            {new Date(entry.end_date).toLocaleDateString()}
+                            {new Date(entry.start_date).toLocaleDateString()}
+                            {entry.end_date && entry.end_date !== entry.start_date
+                              ? ` – ${new Date(entry.end_date).toLocaleDateString()}`
+                              : ""}
                           </span>
                         </div>
                         {entry.transportation && (
-                          <div className="flex items-center space-x-1">
+                          <div className="flex items-center gap-1">
                             {getTransportationIcon(entry.transportation)}
                             <span className="capitalize">{entry.transportation}</span>
                           </div>
                         )}
                       </div>
+
+                      {entry.notes && <p className="text-gray-300 leading-relaxed">{entry.notes}</p>}
                     </div>
-                    <div className="flex items-center space-x-2">
+
+                    <div className="flex items-center gap-1">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -780,13 +890,32 @@ export default function TravelPage() {
                       </Button>
                     </div>
                   </div>
-                  <p className="text-gray-300 leading-relaxed">{entry.notes}</p>
                 </CardContent>
               </Card>
             ))
           )}
         </div>
       </div>
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={
+            "fixed bottom-4 right-4 z-[60] px-4 py-3 rounded-xl shadow-lg border backdrop-blur-md " +
+            (toast.tone === "success"
+              ? "bg-green-500/20 text-green-100 border-green-500/30"
+              : toast.tone === "warning"
+              ? "bg-yellow-500/20 text-yellow-100 border-yellow-500/30"
+              : toast.tone === "error"
+              ? "bg-red-500/20 text-red-100 border-red-500/30"
+              : "bg-white/10 text-white border-white/20")
+          }
+          role="status"
+          aria-live="polite"
+        >
+          {toast.msg}
+        </div>
+      )}
     </div>
   )
 }
